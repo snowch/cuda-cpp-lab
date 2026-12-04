@@ -37,7 +37,8 @@ def check_code_runner(browser,url,root):
         expect(frame().locator('#run')).to_be_enabled(timeout=120000)
         expect(frame().locator('#status')).to_have_attribute('data-error','false')
         expect(frame().locator('#program-output')).to_contain_text(expected)
-        expect(page.locator('#code-runner-summary')).to_have_text('Ready')
+        expect(page.locator('#code-runner-summary')).to_have_text('Code runner: ready')
+        expect(page.locator('#code-runner-open .lab-header-badge')).to_have_attribute('data-badge','ready')
         timings.append({'case':label,'seconds':round(time.perf_counter()-start,3)})
         print('PASS runner',label,timings[-1]['seconds'],flush=True)
     def navigate(slug):
@@ -47,7 +48,15 @@ def check_code_runner(browser,url,root):
         link.click();page.wait_for_url('**/'+slug+'.html')
         expect(editor()).to_be_editable(timeout=30000)
         assert page.evaluate('window.__runnerDocumentToken')==origin,'Warm navigation must retain the worker owner.'
-    expect(editor()).to_be_editable();page.set_viewport_size({'width':1440,'height':1000})
+    expect(editor()).to_be_editable()
+    trigger=page.locator('#code-runner-open')
+    badge=trigger.locator('.lab-header-badge')
+    expect(trigger).to_have_accessible_name('Code runner: not initialised')
+    expect(trigger).to_have_text('Code runner')
+    expect(badge).to_have_attribute('data-badge','neutral')
+    assert trigger.bounding_box()['height']>=48
+    assert badge.evaluate("e=>getComputedStyle(e).width")=='15px'
+    page.set_viewport_size({'width':1440,'height':1000})
     editor().focus();page.locator('#code-runner-open').click();page.locator('#code-runner-open').click()
     expect(page.locator('#code-runner-dialog')).not_to_be_visible()
     page.keyboard.press('Enter');expect(page.locator('#code-runner-dialog')).to_be_visible();page.keyboard.press('Escape')
@@ -62,7 +71,7 @@ def check_code_runner(browser,url,root):
     intro=page.locator('#code-runner-intro-dialog');expect(intro).to_be_visible()
     assert intro.evaluate("e=>e.matches(':modal')"),'The introduction must dim and disable the page behind it.'
     assert intro.evaluate("e=>parseFloat(getComputedStyle(e,'::backdrop').backgroundColor.split(',').at(-1))>0.4")
-    expect(page.locator('#code-runner-summary')).to_have_text('Starting');expect(frame().locator('#program-output')).to_be_empty()
+    expect(page.locator('#code-runner-summary')).to_have_text('Code runner: initialising');expect(frame().locator('#program-output')).to_be_empty()
     assert page.evaluate('gpuLabCodeRunner.completedRuns')==0
     expect(intro.get_by_role('heading')).to_be_focused()
     page.keyboard.press('Tab');expect(intro.get_by_role('button',name='Back to lesson')).to_be_focused()
@@ -134,16 +143,16 @@ def check_code_runner(browser,url,root):
     page.locator('#code-runner-timeout').select_option('5');page.keyboard.press('Escape')
     # Actual header actions preserve the editor and result while destroying/restarting WASM.
     page.locator('#code-runner-open').click();page.get_by_role('button',name='Free memory',exact=True).click()
-    expect(page.locator('#code-runner-summary')).to_have_text('Stopped');expect(editor()).to_have_value(edited)
+    expect(page.locator('#code-runner-summary')).to_have_text('Code runner: not initialised');expect(editor()).to_have_value(edited)
     expect(page.locator('[data-runner-memory]')).to_have_text('0.0 MiB')
     expect(page.locator('[data-runner-time]')).not_to_have_text('No completed run')
     expect(frame().locator('#program-output')).to_have_text('7.0\n')
     page.get_by_role('button',name='Start code runner',exact=True).click()
-    expect(page.locator('#code-runner-summary')).to_have_text('Starting')
+    expect(page.locator('#code-runner-summary')).to_have_text('Code runner: initialising')
     expect(frame().locator('#program-output')).to_have_text('7.0\n')
     page.keyboard.press('Escape');run('7.0','compile requested during manual startup')
     assert page.evaluate('gpuLabCodeRunner.boots')==2
-    page.clock.fast_forward(300001);expect(page.locator('#code-runner-summary')).to_have_text('Stopped')
+    page.clock.fast_forward(300001);expect(page.locator('#code-runner-summary')).to_have_text('Code runner: not initialised')
     expect(editor()).to_have_value(edited);expect(frame().locator('#program-output')).to_have_text('7.0\n')
     run('7.0','automatic restart after idle');assert page.evaluate('gpuLabCodeRunner.boots')==3
     # Both themes / six sizes keep the new controls usable without overflow.
@@ -159,11 +168,11 @@ def check_code_runner(browser,url,root):
     page.locator('#code-runner-open').click();page.get_by_role('button',name='Free memory',exact=True).click();page.keyboard.press('Escape')
     pending=[]
     context.route('**/assets/v2-compiler/Compiler.js-0.bin',lambda route:pending.append(route))
-    frame().locator('#run').click();expect(page.locator('#code-runner-summary')).to_have_text('Starting')
+    frame().locator('#run').click();expect(page.locator('#code-runner-summary')).to_have_text('Code runner: initialising')
     page.locator('#code-runner-open').click();page.get_by_role('button',name='Stop run',exact=True).click()
     expect(frame().locator('#run')).to_be_enabled();expect(editor()).to_have_value(edited)
     expect(frame().locator('#status')).to_have_attribute('data-error','false')
-    expect(page.locator('#code-runner-summary')).to_have_text('Stopped')
+    expect(page.locator('#code-runner-summary')).to_have_text('Code runner: not initialised')
     page.keyboard.press('Escape');context.unroute('**/assets/v2-compiler/Compiler.js-0.bin')
     for route in pending:
         try:route.abort()
@@ -212,7 +221,7 @@ def check_code_runner(browser,url,root):
         page.wait_for_timeout(100)
     assert held
     release_compiler()
-    expect(page.locator('#code-runner-summary')).to_have_text('Ready',timeout=120000)
+    expect(page.locator('#code-runner-summary')).to_have_text('Code runner: ready',timeout=120000)
     expect(intro).to_be_visible();expect(intro.locator('[data-intro-status]')).to_contain_text('then Compile and run')
     assert page.evaluate('gpuLabCodeRunner.completedRuns')==0
     assert page.evaluate('gpuLabCodeRunner.lastRunMs') is None

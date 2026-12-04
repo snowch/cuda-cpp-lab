@@ -9,9 +9,13 @@ saved course files and a running WebAssembly toolchain have different lifetimes.
 
 - **Compile and run** starts the runner automatically. A separate startup step is
   unnecessary. **Start code runner** can prepare it without executing the program.
-- The header shows **Stopped**, **Starting**, **Compiling**, **Running** or **Ready**.
-  **Ready** means the execution tools are resident in this reading window; it does
-  not establish that the whole course has been saved offline.
+- The header keeps one visible **Code runner** label beside the terminal icon and
+  a compact status badge: grey dot before initialisation, blue activity during
+  startup or execution, green tick for ready and red exclamation for genuine
+  runtime unavailability. Accessibility labels and the popover describe the state.
+  Ready means that tools are resident in this reading window, not that the course
+  has been saved offline or that physical GPU hardware is available. Releasing
+  the worker returns the badge to neutral; compile errors can retain readiness.
 - **Stop run** cancels the active operation. **Stop startup** cancels a manual
   preparation before any program is executed. **Free memory** terminates the idle
   worker. Both keep editor text and previous results. Neither deletes downloaded
@@ -338,3 +342,21 @@ checks assert one worker across navigation and no repeated compiler asset reques
 The first upgrade to the later adapter took 3.016 s, and returning to the opening
 adapter took 1.022 s in the same run. Use multiple samples on representative mobile
 and desktop devices before making a general performance claim.
+
+## Compact header review
+
+The shared CUDA Python course guide is the UI reference. This change preserves
+the existing non-modal, header-anchored settings, idle choices, measured WASM
+memory and wall-clock run time. It only replaces the permanent second status
+line with a terminal badge and an accessible status announcement. Opening the
+panel does not start the toolchain. Program compilation errors do not imply
+unavailable infrastructure; worker cancellation and release return to neutral.
+
+The UX review checks the visible label, icon, glyph, hit target, panel fit,
+keyboard focus and closure in light/dark themes at 320, 390, 820 and 1440 CSS
+pixels. The learning review is limited to the affected header and settings:
+the course's preceding/following lesson text, code, local controls and result
+interpretation are unchanged. The existing runner browser journey exercises
+the actual first kernel, next lesson and advanced workbench with retained
+student code/results. No specialised frontend or instructional-design skill
+was available in this workspace; the equivalent checklist was applied directly.
