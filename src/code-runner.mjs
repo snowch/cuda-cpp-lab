@@ -7,9 +7,10 @@ export class CodeRunner extends EventTarget {
     try { return new Worker(url); } finally { URL.revokeObjectURL(url); }
   }, idleMs = defaultIdleMinutes*60_000, timeoutMs = 90_000, now = Date.now, later = (fn,ms) => setTimeout(fn,ms), cancel = timer => clearTimeout(timer)} = {}) {
     super(); Object.assign(this,{makeWorker,idleMs,timeoutMs,now,later,cancel});
-    this.state='stopped'; this.reason='Click Compile and run in a lesson to start the code runner automatically.'; this.boots=0;this.wasmBytes=0;this.lastRunMs=null;this.completedRuns=0;
+    this.state='stopped'; this.failed=false; this.reason='Click Compile and run in a lesson to start the code runner automatically.'; this.boots=0;this.wasmBytes=0;this.lastRunMs=null;this.completedRuns=0;
   }
   get busy() { return ['starting','compiling','running'].includes(this.state); }
+  get availability() { return this.busy?'busy':this.state==='ready'?'ready':this.failed?'unavailable':'neutral'; }
   configure(text,data) { this.config={text,data}; this.notify(); }
   notify() { this.dispatchEvent(new Event('change')); }
   set(state,reason='') { this.state=state; this.reason=reason; this.notify(); }
@@ -36,10 +37,10 @@ export class CodeRunner extends EventTarget {
   }
   measure(bytes) { this.wasmBytes=Number.isSafeInteger(bytes)&&bytes>=0?bytes:null; }
 
-  release(reason='Memory released. Compile and run starts the code runner again.') {
+  release(reason='Memory released. Compile and run starts the code runner again.', {failed=false}={}) {
     this.cancel(this.runTimer); this.cancel(this.idleTimer);
     const job=this.job,pending=this.pending; this.job=null;this.pending=null; this.worker?.terminate(); this.worker=null; this.deadline=0;this.idleSince=null;this.wasmBytes=0;
-    this.set('stopped',reason);
+    this.failed=failed;this.set('stopped',reason);
     job?.emit({cancelled:true,stage:reason});pending?.emit({cancelled:true,stage:reason});
   }
   detach(client) { if(this.job?.client===client||this.pending?.client===client) this.release('Run stopped. Your code and previous results are kept.'); }
@@ -65,7 +66,7 @@ export class CodeRunner extends EventTarget {
           }
           const job=this.job,pending=this.pending;this.job=null;this.pending=null;this.cancel(this.runTimer);
           if(reply.error) {
-            this.release('The code runner stopped. Compile and run starts it again.');
+            this.release('The code runner stopped. Compile and run starts it again.',{failed:Boolean(reply.runtimeLoad||job.preparing)});
             job.emit(reply);pending?.emit(reply);
             if(reply.runtimeLoad)this.dispatchEvent(new CustomEvent('runtime-load-error',{detail:reply}));return;
           }
@@ -76,20 +77,20 @@ export class CodeRunner extends EventTarget {
         worker.onerror=event=>{
           if(this.worker!==worker)return;
           const runtimeLoad=this.state==='starting'||this.job?.preparing===true;
-          const job=this.job,pending=this.pending;this.job=null;this.pending=null;this.release('The code runner stopped unexpectedly. Compile and run starts it again.');
+          const job=this.job,pending=this.pending;this.job=null;this.pending=null;this.release('The code runner stopped unexpectedly. Compile and run starts it again.',{failed:true});
           const failure={error:event.message||'The code runner stopped unexpectedly.',runtimeLoad};
           job?.emit(failure);pending?.emit(failure);
           if(runtimeLoad)this.dispatchEvent(new CustomEvent('runtime-load-error',{detail:failure}));
         };
       }
-      this.set(this.state==='stopped'?'starting':'compiling');
+      this.failed=false;this.set(this.state==='stopped'?'starting':'compiling');
       this.runTimer=this.later(()=>{
-        const job=this.job,pending=this.pending;this.job=null;this.pending=null;this.release('The code runner stopped after the time limit.');
+        const job=this.job,pending=this.pending;const failed=this.state==='starting'||job?.preparing===true;this.job=null;this.pending=null;this.release('The code runner stopped after the time limit.',{failed});
         job?.emit({error:'The run timed out after 90 seconds. Your code and previous results are kept.'});pending?.emit({error:'The code runner could not finish starting within 90 seconds. Your code and previous results are kept.'});
       },this.timeoutMs);
       this.worker.postMessage(data);
     } catch(error) {
-      const job=this.job;this.job=null;this.release('The code runner could not start. Compile and run tries again.');
+      const job=this.job;this.job=null;this.release('The code runner could not start. Compile and run tries again.',{failed:true});
       job?.emit({error:String(error.message??error)});
     }
   }

@@ -76,3 +76,17 @@ test('only infrastructure download failures emit runtime recovery',()=>{
 test('a worker import failure during startup opens infrastructure recovery',()=>{
  const {runner:r,workers:w}=fixture(),seen=[];r.addEventListener('runtime-load-error',event=>seen.push(event.detail));r.execute({},'worker',{},()=>{});w[0].onerror({message:'Worker import failed'});assert.equal(seen.length,1);assert.equal(seen[0].runtimeLoad,true);
 });
+
+test('availability distinguishes a released worker and genuine runtime failure from program results',()=>{
+ const {runner:r,workers:w,advance}=fixture();
+ assert.equal(r.availability,'neutral');
+ r.execute({},'worker',{},()=>{});assert.equal(r.availability,'busy');
+ w[0].reply({compileError:true});assert.equal(r.availability,'ready');
+ r.execute({},'worker',{},()=>{});w[0].reply({error:'runtime error in learner program'});
+ assert.equal(r.state,'stopped');assert.equal(r.availability,'neutral');
+ r.execute({},'worker',{},()=>{});w[1].reply({error:'missing compiler',runtimeLoad:true});
+ assert.equal(r.availability,'unavailable');
+ r.execute({},'worker',{},()=>{});assert.equal(r.availability,'busy');
+ w[2].reply({stdout:'2'});assert.equal(r.availability,'ready');
+ advance(300001);assert.equal(r.availability,'neutral');
+});
