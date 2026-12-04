@@ -123,8 +123,12 @@ establish behaviour; they do not establish that learners understood the message.
 ## Controls and resource measurements
 
 The header opens a compact **nonmodal** popover for repeated resource management
-after the one-time introduction. Close and Escape return focus to the invoking control; clicking
-outside dismisses it without moving focus from the newly selected content.
+after the one-time introduction. Close and Escape return focus to the invoking control,
+revealing it if the reading window has scrolled it offscreen; clicking outside
+dismisses it without moving focus from the newly selected content. The popover
+remains within the viewport while the page scrolls. When a focused lifecycle
+action becomes hidden or disabled, focus moves to the next available lifecycle
+action (or Close); updates do not steal focus from other page content.
 Keep controls keyboard accessible, at least 44 CSS pixels high, scrollable on
 short screens and usable in both themes. An explicit Close/Escape/outside-click
 fallback covers browsers without native popovers. A lesson change closes the
