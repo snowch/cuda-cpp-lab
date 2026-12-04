@@ -25,14 +25,27 @@ if(!embedded&&!window.gpuLabCodeRunner) {
     const opened=()=>native?panel.matches(':popover-open'):!panel.hidden;
     const fit=()=>{
       if(!opened())return;
-      const anchor=button.getBoundingClientRect(),height=window.visualViewport?.height??innerHeight;
-      panel.style.top=Math.min(anchor.bottom+8,Math.max(8,height-panel.offsetHeight-8))+'px';
-      panel.style.left=Math.max(8,Math.min(anchor.right-panel.offsetWidth,innerWidth-panel.offsetWidth-8))+'px';
+      const anchor=button.getBoundingClientRect(),viewport=window.visualViewport;
+      const left=viewport?.offsetLeft??0,top=viewport?.offsetTop??0;
+      const width=viewport?.width??innerWidth,height=viewport?.height??innerHeight;
+      panel.style.top=Math.max(top+8,Math.min(anchor.bottom+8,top+height-panel.offsetHeight-8))+'px';
+      panel.style.left=Math.max(left+8,Math.min(anchor.right-panel.offsetWidth,left+width-panel.offsetWidth-8))+'px';
+    };
+    const revealFocus=target=>{
+      target.focus({preventScroll:true});
+      const viewport=window.visualViewport,left=viewport?.offsetLeft??0,top=viewport?.offsetTop??0;
+      const right=left+(viewport?.width??innerWidth),bottom=top+(viewport?.height??innerHeight);
+      // Editor focus may belong to a same-origin workbench iframe.
+      let frame=target;
+      if(target.ownerDocument!==document)try{frame=target.ownerDocument.defaultView.frameElement??target;}catch{}
+      const rect=frame.getBoundingClientRect();
+      if(rect.top<top||rect.bottom>bottom||rect.left<left||rect.right>right)
+        target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
     };
     const close=(restore=false)=>{
       if(opened()){if(native)panel.hidePopover();else panel.hidden=true;}
       button.setAttribute('aria-expanded','false');
-      if(restore)(returnFocus?.isConnected&&!returnFocus.closest('[hidden]')?returnFocus:button).focus({preventScroll:true});
+      if(restore)revealFocus(returnFocus?.isConnected&&!returnFocus.closest('[hidden]')?returnFocus:button);
     };
     runner.openControls=()=>{
       if(opened())return;
@@ -49,6 +62,8 @@ if(!embedded&&!window.gpuLabCodeRunner) {
     // Pointer events inside an editor iframe do not reach the parent popover.
     addEventListener('blur',()=>setTimeout(()=>{if(opened()&&document.activeElement?.tagName==='IFRAME')close();},0));
     addEventListener('resize',fit);addEventListener('scroll',fit,{passive:true});
+    window.visualViewport?.addEventListener('resize',fit);window.visualViewport?.addEventListener('scroll',fit);
+    if(typeof ResizeObserver==='function')new ResizeObserver(fit).observe(panel);
     addEventListener('gpu-lab:lesson-changed',()=>close());
     panel.querySelector('[data-runner-start]').addEventListener('click',()=>runner.start());
     panel.querySelector('[data-runner-stop]').addEventListener('click',()=>runner.release(runner.job?.preparing&&!runner.pending?'Startup stopped.':'Run stopped. Your code and previous results are kept.'));
@@ -112,11 +127,16 @@ if(!embedded&&!window.gpuLabCodeRunner) {
       text(panel.querySelector('[data-runner-time]'),elapsedTime(runner.lastRunMs));
       timeout.value=String(runner.idleMs/60_000);
       text(panel.querySelector('#runner-timeout-help'),settingSaved?'Frees memory after this time without a run. Saved in this browser.':'Applies to this tab. The browser could not save this setting.');
+      const focusedAction=document.activeElement;
       panel.querySelector('[data-runner-start]').hidden=runner.state!=='stopped';
       panel.querySelector('[data-runner-start]').disabled=!runner.config;
       panel.querySelector('[data-runner-stop]').hidden=!runner.busy;
       panel.querySelector('[data-runner-stop]').textContent=runner.job?.preparing&&!runner.pending?'Stop startup':'Stop run';
       panel.querySelector('[data-runner-free]').hidden=runner.state!=='ready';
+      if(opened()&&panel.contains(focusedAction)&&(focusedAction.hidden||focusedAction.disabled)){
+        const next=panel.querySelector('.runner-actions button:not([hidden]):not(:disabled)')??panel.querySelector('[data-runner-close]');
+        next.focus();
+      }
       text(intro.querySelector('[data-intro-minutes]'),String(runner.idleMs/60_000));
       const introStatus=runner.busy
         ? runner.job?.preparing&&!runner.pending?'Preparing the compiler and GPU simulator. This does not run your program.':'Your run continues while this dialog is open.'

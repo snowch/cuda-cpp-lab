@@ -63,6 +63,18 @@ def check_code_runner(browser,url,root):
     expect(page.locator('#code-runner-open')).to_be_focused()
     page.locator('#code-runner-open').click();editor().click()
     expect(page.locator('#code-runner-dialog')).not_to_be_visible();expect(editor()).to_be_focused()
+    # A real wheel event on the exposed page can move the header out of view.
+    # The popover must remain visible and Escape must reveal the restored focus.
+    for width in [390,1440]:
+        for theme in ['light','dark']:
+            page.set_viewport_size({'width':width,'height':900});page.evaluate('v=>document.documentElement.dataset.theme=v',theme)
+            trigger.click();panel=page.locator('#code-runner-dialog')
+            page.mouse.move(2,880);page.mouse.wheel(0,900)
+            page.wait_for_function('scrollY>100')
+            page.wait_for_function('document.querySelector("#code-runner-dialog").getBoundingClientRect().top>=7')
+            page.keyboard.press('Escape');expect(trigger).to_be_focused();expect(panel).not_to_be_visible()
+            page.wait_for_function('()=>{const r=document.querySelector("#code-runner-open").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}')
+            expect(trigger).to_have_attribute('aria-expanded','false')
     page.set_viewport_size({'width':390,'height':1000})
     source=editor().input_value();edited=source.replace('42.0f','7.0f',1)
     # Hold real startup: onboarding must appear before compilation can finish.
@@ -142,12 +154,14 @@ def check_code_runner(browser,url,root):
     sibling.locator('#code-runner-timeout').select_option('60');expect(page.locator('#code-runner-timeout')).to_have_value('60');sibling.close()
     page.locator('#code-runner-timeout').select_option('5');page.keyboard.press('Escape')
     # Actual header actions preserve the editor and result while destroying/restarting WASM.
-    page.locator('#code-runner-open').click();page.get_by_role('button',name='Free memory',exact=True).click()
+    page.locator('#code-runner-open').click();page.get_by_role('button',name='Free memory',exact=True).focus();page.keyboard.press('Enter')
+    expect(page.get_by_role('button',name='Start code runner',exact=True)).to_be_focused()
     expect(page.locator('#code-runner-summary')).to_have_text('Code runner: not initialised');expect(editor()).to_have_value(edited)
     expect(page.locator('[data-runner-memory]')).to_have_text('0.0 MiB')
     expect(page.locator('[data-runner-time]')).not_to_have_text('No completed run')
     expect(frame().locator('#program-output')).to_have_text('7.0\n')
-    page.get_by_role('button',name='Start code runner',exact=True).click()
+    page.keyboard.press('Enter')
+    expect(page.get_by_role('button',name='Stop startup',exact=True)).to_be_focused()
     expect(page.locator('#code-runner-summary')).to_have_text('Code runner: initialising')
     expect(frame().locator('#program-output')).to_have_text('7.0\n')
     page.keyboard.press('Escape');run('7.0','compile requested during manual startup')
@@ -169,7 +183,8 @@ def check_code_runner(browser,url,root):
     pending=[]
     context.route('**/assets/v2-compiler/Compiler.js-0.bin',lambda route:pending.append(route))
     frame().locator('#run').click();expect(page.locator('#code-runner-summary')).to_have_text('Code runner: initialising')
-    page.locator('#code-runner-open').click();page.get_by_role('button',name='Stop run',exact=True).click()
+    page.locator('#code-runner-open').click();page.get_by_role('button',name='Stop run',exact=True).focus();page.keyboard.press('Enter')
+    expect(page.get_by_role('button',name='Start code runner',exact=True)).to_be_focused()
     expect(frame().locator('#run')).to_be_enabled();expect(editor()).to_have_value(edited)
     expect(frame().locator('#status')).to_have_attribute('data-error','false')
     expect(page.locator('#code-runner-summary')).to_have_text('Code runner: not initialised')
