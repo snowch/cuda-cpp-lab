@@ -379,11 +379,14 @@ single `upToDate` Boolean cannot express them.
 | Published version is newer | **Update available**, plus any verified saved-copy availability → **Save offline copy** or **Update offline copy** according to existing intent |
 | Transfer running or paused | Stage, meaningful progress and pause/error information; expose **Cancel download** while applicable |
 | Relevant prepared replacement is verified | **Update downloaded and checked** → **Restart to update**; **Later** dismisses without clearing pending state |
+| A different explicitly saved replacement is verified | Keep saved and staged availability explicit; the published copy retains its primary save/update action, and **Restart to use saved update** is a secondary action for the verified candidate |
 | Saved current copy is incomplete | Explicit incomplete status → **Repair offline copy**; a newer published release can instead offer an update |
 | Metadata check fails | Explain check failure, preserve verified offline availability and expose **Retry** without a stale update offer |
 
-Do not offer an older pending release as the update target when a newer published
-version is known. Keep version/build inspection, manual checking, installation
+Do not offer a different pending release as the published update target. An
+explicitly saved, verified candidate may be selected through the separately
+labelled secondary restart action; a release check never changes that selection
+or initiates a download. Keep version/build inspection, manual checking, installation
 help and confirmed removal in optional details. Label byte totals as package size,
 not evidence of completion; use consistent units. Distinguish **Clear saved files**
 for partial retention from **Remove offline copy** for verified copies. Preserve

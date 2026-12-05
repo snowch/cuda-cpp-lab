@@ -1,6 +1,7 @@
 # Copyright © 2026 Christopher Snow.
 """Fresh online pages, stable open editors and an independently saved offline copy."""
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread,Event
@@ -83,11 +84,24 @@ def online_cases(browser,url,saved):
             expect(old.locator('#restart-update')).to_be_visible(timeout=30000)
             prepared=rpc(old,'STATUS')['pending']
             Handler.revision='two' # The host now differs from the prepared three.
+            before_check=payload_requests()
             fresh.locator('#app-status-open').click();manual_check(fresh)
-            expect(fresh.locator('#restart-update')).to_be_hidden()
-            expect(fresh.get_by_role('button',name='Update offline copy',exact=True)).to_be_visible()
             expect(fresh.locator('#version-status')).to_have_text('Up to date online. The offline copy is a different version.')
-            old.locator('#restart-update').click();version(old,'three');version(fresh,'three')
+            # A different explicitly saved, verified candidate still exists.
+            # It is not the published update target; offer it only as a
+            # separately labelled secondary restart, never as auto-activation.
+            restart=fresh.get_by_role('button',name='Restart to use saved update',exact=True)
+            expect(restart).to_be_visible();assert 'primary' not in restart.get_attribute('class').split()
+            update=fresh.get_by_role('button',name='Update offline copy',exact=True)
+            expect(update).to_be_visible();assert 'primary' in update.get_attribute('class').split()
+            expect(fresh.locator('#app-status-open')).to_have_attribute('data-offline-badge','ready')
+            expect(fresh.locator('#app-status-open')).to_have_attribute('data-update-available','true')
+            expect(fresh.locator('#app-status-open')).to_have_attribute('aria-label',re.compile('Different version saved offline and ready to use.*different update is downloaded and checked; restart to use it offline'))
+            state=rpc(fresh,'STATUS');assert state['active']==one and state['pending']==prepared and state['pendingSaved'] and state['pendingReady']
+            version(old,'two');version(fresh,'two')
+            assert payload_requests()==before_check,'Checking the publication must not fetch a replacement offline copy'
+            fresh.screenshot(path=str(RESULTS/'verified-different-staged-copy.png'))
+            restart.click();version(old,'three');version(fresh,'three')
             assert rpc(old,'STATUS')['active']==prepared
             old.reload();version(old,'two')
             expect(old.frame_locator('iframe').locator('#frame-draft')).to_have_value('keep editor state')
