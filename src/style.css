@@ -67,6 +67,13 @@ footer { flex-wrap:wrap; }
 @media(max-width:760px) { .topbar { height:auto; min-height:74px; flex-wrap:wrap; gap:8px; padding:10px 16px; } .top-actions { gap:8px; flex-wrap:wrap; } #app-status-open { max-width:180px; } }
 @media(prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
 
+/* Non-modal release notice: the shared Offline control remains the permanent action. */
+.update-toast { position:fixed; z-index:6; inset-inline-end:12px; inset-block-end:max(12px,env(safe-area-inset-bottom)); width:min(350px,calc(100% - 24px)); padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink); box-shadow:0 8px 28px #0003; font-size:14px; }
+.update-toast[hidden] { display:none; }
+.update-toast p { margin:0 0 12px; font-weight:650; }
+.update-toast button { min-height:48px; }
+.update-announcement { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
 /* Small reference exercises share the course's native disclosure controls. */
 .reference-task { max-width:760px; margin:24px 0; padding:18px 20px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; background:var(--accent-soft); overflow-wrap:anywhere; }
 .reference-task h3 { display:flex; align-items:flex-start; gap:10px; color:var(--accent); margin:0 0 12px; font-size:16px; line-height:1.5; }
@@ -188,6 +195,10 @@ button:focus-visible,a:focus-visible { outline-offset:4px; }
  .topbar .github-star { min-width:44px; justify-content:center; }
 }
 
+@media(max-width:340px) {
+  .topbar .v2-brand { gap:8px; }
+  .topbar .v2-brand-copy > span:first-child { font-size:18px; }
+}
 /* A verified complete course has a quiet visual confirmation beside its text. */
 .course-state { display:flex; align-items:flex-start; gap:10px; }
 #course-ready-icon { width:20px; height:20px; margin-top:2px; flex:none; fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
@@ -271,31 +282,42 @@ header:has(.lab-header-control) :is(nav, .top-actions, .global-nav, .header-acti
 }
 .lab-header-badge {
   position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  right: -6px;
-  bottom: -5px;
-  width: 13px;
-  height: 13px;
-  color: inherit;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  right: -5px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--panel);
   border-radius: 50%;
-  background: Canvas;
+  background: #52616b;
+  color: #fff;
 }
 .lab-header-badge > svg {
   display: block;
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
   fill: currentColor;
 }
-.lab-header-badge[data-badge="update"] {
+.lab-header-badge[data-badge="ready"], .lab-header-badge[data-badge="saved"] { background: #176b5b; }
+.lab-header-badge[data-badge="busy"] { background: #175cd3; }
+.lab-header-badge[data-badge="unavailable"] { background: #b42318; }
+.lab-header-badge[data-badge="paused"] { background: #946200; }
+/* The release update cue is separate from offline availability. */
+.lab-header-update {
+  position: absolute;
   right: -4px;
   top: -3px;
-  bottom: auto;
   width: 8px;
   height: 8px;
+  border-radius: 50%;
   background: currentColor;
-  outline: 2px solid Canvas;
+  outline: 2px solid var(--panel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lab-header-badge[data-badge="busy"] > svg { animation: runner-activity 1s linear infinite; }
+  @keyframes runner-activity { to { transform: rotate(1turn); } }
 }
 .header-theme-settings {
   display: flex;
@@ -318,29 +340,6 @@ header button.lab-header-runner[aria-expanded="true"] {
 header button.lab-header-runner > .lab-runner-label {
   font: inherit;
   white-space: nowrap;
-}
-.lab-runner-icon .lab-header-badge {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  right: -5px;
-  bottom: -3px;
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--panel);
-  background: #52616b;
-  color: #fff;
-}
-.lab-runner-icon .lab-header-badge > svg { width: 11px; height: 11px; }
-.lab-runner-icon .lab-header-badge[data-badge="ready"] { background: #176b5b; }
-.lab-runner-icon .lab-header-badge[data-badge="busy"] { background: #175cd3; }
-.lab-runner-icon .lab-header-badge[data-badge="unavailable"] { background: #b42318; }
-@media (prefers-reduced-motion: no-preference) {
-  .lab-runner-icon .lab-header-badge[data-badge="busy"] > svg { animation: runner-activity 1s linear infinite; }
-  @keyframes runner-activity { to { transform: rotate(1turn); } }
-}
-@media (forced-colors: active) {
-  .lab-runner-icon .lab-header-badge { background: Canvas; color: ButtonText; }
 }
 .runner-status-announcement {
   position: absolute;

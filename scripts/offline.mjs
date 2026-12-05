@@ -33,7 +33,13 @@ const panel = `<dialog id="app-status-dialog" aria-labelledby="app-status-title"
 <button id="remove-offline" type="button" hidden>Remove offline copy</button>
 <div id="remove-confirmation" hidden><p>Remove CUDA C++ Lab’s downloaded files from this browser? Your experiment work, preferences and other apps will be kept.</p><button id="confirm-remove" type="button">Remove downloaded files</button><button id="cancel-remove" type="button">Keep offline copy</button></div></details>
 ${installHelp}
-</dialog>`;
+</dialog>
+<div id="offline-announcement" class="update-announcement" role="status" aria-live="polite"></div>
+<div id="update-announcement" class="update-announcement" role="status"></div>
+<div id="update-toast" class="update-toast" role="group" aria-labelledby="update-toast-message" hidden>
+<p id="update-toast-message">A new version of CUDA C++ Lab is available.</p>
+<div class="status-actions"><button id="review-update" type="button" aria-haspopup="dialog">Review update</button><button id="dismiss-update" type="button">Later</button></div>
+</div>`;
 export async function buildOffline(directory, identity = { commit: null, date: null }) {
   const files = (await filesUnder(directory)).filter(path => path !== 'sw.js' && path !== 'release.json' && !path.startsWith('releases/'));
   for (const path of files.filter(path => path.endsWith('.html'))) {

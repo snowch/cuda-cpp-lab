@@ -69,6 +69,7 @@ def check_version(browser, base_url):
     page.keyboard.press('Escape'); expect(page.locator('#app-status-open')).to_be_focused()
     context.close()
     check_background_abort(browser,base_url)
+    check_update_notice(browser,base_url)
     print('PASS: deployed identity, mismatch, offline/reconnect, failure, malformed/cached metadata, immutable running identity, keyboard focus')
 
 
@@ -95,3 +96,86 @@ def check_background_abort(browser,base_url):
     page.evaluate("delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'))")
     expect(page.locator('#version-status')).to_have_text('Up to date online. Not saved for offline use.')
     context.close()
+
+
+
+def check_update_notice(browser, base_url):
+    # Exercise the real metadata check and controls on the current course.
+    # The release fixture avoids depending on unrelated live deployments.
+    context = browser.new_context(service_workers='block', viewport={'width': 360, 'height': 800})
+    deployment = {'release': RELEASE}
+    context.route('**/release.json?*', lambda route: route.fulfill(json=deployment['release']))
+    page = context.new_page()
+    page.goto(base_url + 'v2/first-kernel.html')
+    offline = page.locator('#app-status-open')
+    badge = offline.locator('.lab-header-update')
+    toast = page.locator('#update-toast')
+    editor = page.frame_locator('[data-kernel-workbench]').get_by_role('textbox', name='CUDA source')
+    expect(offline).to_have_text('Offline', use_inner_text=True)
+    expect(page.locator('#app-status-summary')).to_have_text('Up to date online')
+    expect(editor).to_be_editable()
+    editor.focus()
+    deployment['release'] = {**RELEASE, 'id': '0' * 64}
+    page.evaluate("dispatchEvent(new Event('online'))")
+    expect(badge).to_be_visible()
+    page.wait_for_timeout(1600)
+    expect(toast).to_be_hidden()
+    expect(editor).to_be_focused()
+
+    # Opening the managed runner is another interaction that must defer the
+    # notice. When it closes, the idle period starts again.
+    runner = page.locator('#code-runner-open')
+    runner.click()
+    expect(page.locator('#code-runner-dialog')).to_be_visible()
+    page.wait_for_timeout(1600)
+    expect(toast).to_be_hidden()
+    page.keyboard.press('Escape')
+    # Escape may restore focus to the editor. Move it to the persistent product
+    # control without opening another dialog.
+    offline.focus()
+    expect(toast).to_be_visible(timeout=5000)
+    expect(offline).to_be_focused()
+    expect(page.locator('#update-announcement')).to_contain_text('A new version of CUDA C++ Lab is available.')
+    results = Path(__file__).resolve().parents[1] / 'test-results' / 'update-notice'
+    results.mkdir(parents=True, exist_ok=True)
+    for width in [320, 360, 390, 768, 1440]:
+        for theme in ['light', 'dark']:
+            page.set_viewport_size({'width': width, 'height': 800})
+            page.evaluate('theme=>document.documentElement.dataset.theme=theme', theme)
+            expect(toast).to_be_visible()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            rect = toast.bounding_box()
+            assert rect['x'] >= 0 and rect['x'] + rect['width'] <= width
+            assert rect['y'] >= 0 and rect['y'] + rect['height'] <= 800
+            assert offline.bounding_box()['height'] >= 48
+            for action in ['#review-update', '#dismiss-update']:
+                assert toast.locator(action).bounding_box()['height'] >= 48
+            page.screenshot(path=str(results/f'notice-{width}-{theme}.png'))
+    toast.get_by_role('button', name='Later').click()
+    expect(toast).to_be_hidden()
+    expect(offline).to_be_focused()
+    expect(badge).to_be_visible()
+    offline.press('Enter')
+    expect(page.locator('#app-status-dialog')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(offline).to_be_focused()
+
+    page.reload()
+    expect(badge).to_be_visible()
+    page.wait_for_timeout(1600)
+    expect(toast).to_be_hidden()
+    deployment['release'] = {**RELEASE, 'id': '1' * 64}
+    page.reload()
+    expect(badge).to_be_visible()
+    offline.focus()
+    expect(toast).to_be_visible(timeout=5000)
+    toast.get_by_role('button', name='Review update').click()
+    expect(page.locator('#course-status')).to_be_focused()
+    expect(page.locator('#app-status-details')).to_have_js_property('open', True)
+    expect(page.locator('#release-detail')).to_contain_text('Offline copy size:')
+    expect(toast).to_be_hidden()
+    page.screenshot(path=str(results/'review-update.png'))
+    page.keyboard.press('Escape')
+    expect(offline).to_be_focused()
+    context.close()
+    print('PASS: idle release notice, editor and runner-panel guard, Later, persistent update badge, once per release, review details and keyboard focus', flush=True)

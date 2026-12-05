@@ -83,6 +83,11 @@ running downloaded examples requires their usual local tools. Installing the app
 and checking for updates do not automatically download the offline course.
 
 App status distinguishes the current online page from its saved offline copy.
+The header’s **Offline** control opens this panel. A new release may show a
+non-modal notice while you are idle: **Review update** opens Course status with
+version and download details expanded; **Later** dismisses the notice. The
+Offline icon keeps its update indicator, so you can review it later without
+losing your place or having to respond to the notice.
 Use **Update offline copy** for a newer version, or **Repair offline copy** if saved files are incomplete.
 If an offline lesson is unavailable, its recovery page explains how to return or retry; it does not replace the cached lesson with an error page.
 Choose **Restart to update** when a prepared offline update is ready. Open CUDA C++ Lab windows save

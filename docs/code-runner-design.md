@@ -10,7 +10,7 @@ saved course files and a running WebAssembly toolchain have different lifetimes.
 - **Compile and run** starts the runner automatically. A separate startup step is
   unnecessary. **Start code runner** can prepare it without executing the program.
 - The header keeps one visible **Code runner** label beside the terminal icon and
-  a compact status badge: grey dot before initialisation, blue activity during
+  a compact 15px status badge: grey dash before initialisation, blue activity during
   startup or execution, green tick for ready and red exclamation for genuine
   runtime unavailability. Accessibility labels and the popover describe the state.
   Ready means that tools are resident in this reading window, not that the course

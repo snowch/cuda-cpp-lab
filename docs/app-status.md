@@ -9,6 +9,17 @@ with one App status control on every generated course page. The public labels
 match the contract in Assembly Lab #35, Metadata Systems #2 and Video Lab #6.
 The installed app and a normal browser tab use the same lifecycle.
 
+The shared header retains its single **Offline** control and compact status
+indicator. A newly checked online release may show a non-modal notice after
+1.2 seconds without learner interaction. Editing a lesson, working in an editor
+frame, running code, opening a panel or leaving the foreground defers the
+notice. It is displayed once per recent release in this browser, or once per
+page if storage is unavailable. **Review update** opens Course status with
+Version and download details expanded; **Later** dismisses the notice and the
+Offline control continues to expose the update. Closing the panel or dismissing
+the notice from its buttons returns focus to Offline. No notice or metadata
+check downloads the course or restarts a lesson.
+
 ## Release contract
 
 `release.json` is same-origin, app-relative metadata (`schema: 1`):

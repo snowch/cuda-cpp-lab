@@ -38,6 +38,30 @@ explicit save where supported, reverify availability, and never retain a permane
 HTTPS or localhost, storage access and a controlling service worker. External links
 and separately installed desktop tools remain outside the course download.
 
+## Permanent compact header status
+
+Keep the single-line Offline and Code runner names and their native controls.
+Both 24px icons use the Pico reference: a circular 15px badge at right −5px,
+bottom −3px with a 2px surface border and 11px glyph. Green tick (#176b5b)
+means actually verified ready, blue activity (#175cd3) means an active transfer,
+verification or startup, grey dash (#52616b) means not initialised or not saved,
+red exclamation (#b42318) means genuine unavailable/terminal failure, and amber
+pause (#946200) is used only for a genuinely paused requested transfer with no
+complete verified copy. The distinct top-right release update cue must never
+replace the bottom-right availability badge. An earlier verified course remains
+green after a failed or paused newer download. A verified, explicitly saved
+staged update remains green even if a newer online deployment appears; the
+accessible label and panel identify it as a different update requiring restart,
+separate from the action to save the latest course. Cancel clears stale transfer
+failure/pause instructions and retains partial verified bytes, not a green claim
+of complete availability. Successful metadata checks never imply offline readiness.
+Maintain the full accessible button name and polite status announcement, and
+disable activity animation under reduced motion. Keep detailed actions, progress,
+diagnostics and recovery in App status or beside the code editor. Do not add a
+runner to routes where one is unnecessary. Verify the header at 320, 360, 390,
+tablet and desktop widths, both themes, actual browser zoom at 200%, keyboard
+focus (including the wordmark/outline), and at least 48px touch targets.
+
 ## Self-hosted dependency boundary
 
 All files needed to read or run a course must be published inside that lab's own
@@ -209,6 +233,11 @@ origin. CUDA C++ Lab uses these selection fields:
 | `visited` | Recently retained online release, which may be incomplete |
 | `restartToken` | Binds selection to the exact restart navigation record |
 
+The committed restart token also prevents a stale client from re-preparing the
+already-selected complete update on an ordinary visit to a different publication.
+Work with earlier installed workers that lost selection metadata remains
+recoverable while no committed restart token exists.
+
 A separate persisted download request records its unique ID, release, initiating
 running version, mode, consent (`wanted`), stage, progress and error. This lets a
 reopened page recover the same request without starting competing jobs.
@@ -355,11 +384,14 @@ single `upToDate` Boolean cannot express them.
 | Published version is newer | **Update available**, plus any verified saved-copy availability → **Save offline copy** or **Update offline copy** according to existing intent |
 | Transfer running or paused | Stage, meaningful progress and pause/error information; expose **Cancel download** while applicable |
 | Relevant prepared replacement is verified | **Update downloaded and checked** → **Restart to update**; **Later** dismisses without clearing pending state |
+| A different explicitly saved replacement is verified | Keep saved and staged availability explicit; the published copy retains its primary save/update action, and **Restart to use saved update** is a secondary action for the verified candidate |
 | Saved current copy is incomplete | Explicit incomplete status → **Repair offline copy**; a newer published release can instead offer an update |
 | Metadata check fails | Explain check failure, preserve verified offline availability and expose **Retry** without a stale update offer |
 
-Do not offer an older pending release as the update target when a newer published
-version is known. Keep version/build inspection, manual checking, installation
+Do not offer a different pending release as the published update target. An
+explicitly saved, verified candidate may be selected through the separately
+labelled secondary restart action; a release check never changes that selection
+or initiates a download. Keep version/build inspection, manual checking, installation
 help and confirmed removal in optional details. Label byte totals as package size,
 not evidence of completion; use consistent units. Distinguish **Clear saved files**
 for partial retention from **Remove offline copy** for verified copies. Preserve
