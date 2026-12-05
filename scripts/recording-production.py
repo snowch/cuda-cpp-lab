@@ -3,7 +3,7 @@
 # dependencies = ["playwright==1.58.0", "numpy", "soundfile"]
 # ///
 # Copyright © 2026 Christopher Snow.
-"""Regenerate GPU Lab speech through Common Ground's pinned record-demo skill.
+"""Regenerate CUDA C++ Lab speech through Common Ground's pinned record-demo skill.
 
 The upstream scripts stay in a separate checkout; no upstream implementation or
 speech model is bundled. Use --stage prepare/narrate/screen to resume a production.
@@ -72,6 +72,9 @@ def spoken(text):
     }
     for token, replacement in aliases.items():
         text = text.replace(token, replacement)
+    # Single-letter resource labels must sound like letters, not an article.
+    text = re.sub(r'\b(warp|slot|buffer|block|matrix) A\b', r'\1 [A](/ˈeɪ/)', text, flags=re.I)
+    text = text.replace('of A with', 'of [A](/ˈeɪ/) with').replace('an A value', 'an [A](/ˈeɪ/) value')
     text = re.sub(r'(?<!\[)\bCUDA\b', '[CUDA](/ˈkuːdə/)', text, flags=re.I)
     text = text.replace('Which value will main print this time?', 'Which value will the function main print this time?')
     text = text.replace('value < 0.0f', 'whether value is less than zero')
@@ -79,6 +82,16 @@ def spoken(text):
     text = text.replace('i < n protects', 'the check that i is less than n protects')
     text = text.replace('Keep the barrier outside t < readers.',
                         'Keep the barrier outside the condition t is less than readers.')
+    # Give new definitions and editor actions a short, intentional processing beat.
+    for original, paced in [
+        ('from one block whose instructions', 'from one block [pause 0.35] whose instructions'),
+        ('own working value and the block’s shared array', 'own working value [pause 0.35] and the block’s shared array'),
+        ('supply addresses to the S M’s load and store hardware', 'supply addresses [pause 0.35] to the S M’s load and store hardware'),
+        ('Each of the two blocks still has its own shared workspace.', 'Each of the two blocks [pause 0.35] still has its own shared workspace.'),
+        ('source editor, set threads per block to eight and click Compile and run.', 'source editor, [pause 0.35] set threads per block to eight [pause 0.3] and click Compile and run.'),
+        ('only one distinct word to supply, so the model broadcasts', 'only one distinct word to supply, [pause 0.35] so the model broadcasts'),
+    ]:
+        text = text.replace(original, paced)
     return text.replace('↔', 'to').replace('×', 'times').replace('→', 'then')
 
 
@@ -101,16 +114,9 @@ def prepare(workers, only=None):
             continue
         folder = ROOT/f'test-results/{slug}-recording'
         source_scenes = read(source)
-        if slug == 'inside-sm':
-            folder.mkdir(parents=True, exist_ok=True)
-            source_scenes = [{**s, 'captions': sentences(s['text'])} for s in source_scenes]
-            cues = [{'id': f'{s["id"]}-c{i+1}', 'step': s['title'], 'text': text, 'say': spoken(text)}
-                    for s in source_scenes for i, text in enumerate(s['captions'])]
-            write(folder/'scenes.json', cues)
-        else:
-            subprocess.run(['node', f'scripts/render-{slug}-recording.mjs', str(folder)], cwd=ROOT, check=True)
-            cues = [{**cue, 'say': spoken(cue.get('say', cue['text']))} for cue in read(folder/'scenes.json')]
-            write(folder/'scenes.json', cues)
+        subprocess.run(['node', f'scripts/render-{slug}-recording.mjs', str(folder)], cwd=ROOT, check=True)
+        cues = [{**cue, 'say': spoken(cue.get('say', cue['text']))} for cue in read(folder/'scenes.json')]
+        write(folder/'scenes.json', cues)
         recordings.append({'key': slug, 'slug': slug, 'kind': 'deck', 'work': str(folder),
                            'scenes': source_scenes, 'cues': cues, 'video': str(target.relative_to(ROOT))})
     for item in read(ROOT/'test-results/v2-recordings/inputs.json'):
@@ -124,11 +130,14 @@ def prepare(workers, only=None):
             (folder/f'{i-1}.html').write_text(scene['html'])
             scenes.append({'id': f's{i:02}', 'title': scene['title'], 'captions': scene.get('captions', sentences(scene['text'])),
                            **({'captionSettings':scene['captionSettings']} if 'captionSettings' in scene else {}),
+                           **({'captionMaxChars':scene['captionMaxChars']} if 'captionMaxChars' in scene else {}),
+                           **({'speech':scene['speech']} if 'speech' in scene else {}),
                            **({'hold':scene['hold']} if 'hold' in scene else {})})
-        cues = [{'id': f'{s["id"]}-c{i+1}', 'step': s['title'], 'text': text, 'say': spoken(text)}
+        cues = [{'id': f'{s["id"]}-c{i+1}', 'step': s['title'], 'text': text, 'say': spoken(s.get('speech',s['captions'])[i])}
                 for s in scenes for i, text in enumerate(s['captions'])]
         write(folder/'scenes.json', cues)
         recordings.append({'key': 'v2-'+slug, 'slug': slug, 'kind': 'v2', 'work': str(folder),
+                           **({'learning':item['learning']} if 'learning' in item else {}),
                            'scenes': scenes, 'cues': cues, 'video': f'assets/media/v2/{slug}/recap.mp4'})
     if only:
         assert {r['key'] for r in recordings} == set(only), 'Unknown recording key'
@@ -307,9 +316,7 @@ def main():
         return
     if args.stage == 'build':
         from recording_export import export
-        from recording_catalog import refresh_duration_catalog
         export(plan['recordings'])
-        refresh_duration_catalog()
         return
     with ThreadPoolExecutor(max_workers=plan['workers']) as pool:
         list(pool.map(lambda i: original_script(skill, args.stage, i), range(plan['workers'])))

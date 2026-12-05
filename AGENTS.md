@@ -1,6 +1,8 @@
-# Working on GPU Lab
+# Working on CUDA C++ Lab
 
 Copyright © 2026 Christopher Snow.
+
+Use the [shared course design guide](https://github.com/snowch/cuda-python-lab/blob/main/docs/course-design-guide.md) for common layout and interaction decisions.
 
 Use the [chapter authoring checklist](docs/authoring-checklist.md) for every new or revised chapter.
 Complete its required reading-order review for every learner-facing edit, including
@@ -30,7 +32,7 @@ Read `docs/plan.md`, `docs/model.md` and `docs/sources.md` before extending the 
 - Follow [shared chapter styling](docs/chapter-styling.md); reuse the common opening-code and browser-guidance components.
 - Use clear British English, accessible labels and keyboard controls. Preserve mobile layouts.
 - Keep the first build dependency-free unless a feature justifies adding a dependency.
-- Use relative asset paths; the production site is hosted beneath `/gpu-lab/`.
+- Use relative asset paths; the production site is hosted beneath `/cuda-cpp-lab/`.
 - Run `npm run check` and `python tests/browser.py` for simulator or interface changes.
 - Validate new CUDA examples on a named toolkit/GPU when available; record untested status otherwise.
 - Regenerate recordings with Common Ground's pinned `record-demo` workflow:

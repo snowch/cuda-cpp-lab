@@ -1,7 +1,7 @@
 // Copyright © 2026 Christopher Snow.
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises';
-import { installMarkup } from './install.mjs';
+import { installMarkup, installHelp } from './install.mjs';
 import { validateRelease } from '../src/release-contract.mjs';
 const hash = data => createHash('sha256').update(data).digest('hex');
 async function filesUnder(directory, prefix = '') {
@@ -13,27 +13,30 @@ async function filesUnder(directory, prefix = '') {
   }
   return files.sort();
 }
-const markup = `<div class="app-status-controls">
-<button id="app-status-open" type="button" aria-haspopup="dialog">Save offline</button>
-<button id="app-status-summary" type="button" aria-haspopup="dialog" hidden></button>
-</div>`;
+const markup = `<button id="app-status-open" disabled type="button" aria-haspopup="dialog">App status <span id="app-status-summary">Check version</span></button>`;
 const panel = `<dialog id="app-status-dialog" aria-labelledby="app-status-title">
 <div class="status-heading"><h2 id="app-status-title">App status</h2><button id="app-status-close" type="button" autofocus>Close</button></div>
-<section aria-labelledby="version-title"><h3 id="version-title" tabindex="-1">Version</h3><p id="running-version"></p>
-<p id="version-status" role="status">Checking for updates</p><p id="version-detail"></p>
-<div class="status-actions"><button id="check-update" type="button">Check for updates</button><button id="download-update" type="button" hidden>Update</button><button id="restart-update" type="button" hidden>Restart to update</button><button id="later-update" type="button" hidden>Later</button></div>
+<div id="app-status-feedback"><p id="app-status-error" role="status"></p></div>
+<section id="course-status" aria-labelledby="version-title" tabindex="-1"><h3 id="version-title">Course status</h3>
+<div id="update-section" class="course-state"><svg id="course-ready-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" hidden><path d="m5 12 4 4 10-10"/></svg><p id="version-status" role="status">Checking for updates</p></div>
+<div id="offline-section"><p id="offline-status" role="status"></p></div>
+<p id="version-detail"></p>
+<p id="offline-size"></p>
+<div class="status-actions"><button id="restart-update" class="primary" type="button" hidden>Restart to update</button><button id="download-update" class="primary" type="button" hidden>Save offline copy</button><button id="later-update" type="button" hidden>Later</button><button id="retry-update" type="button" hidden>Retry</button></div>
 <div id="update-download-feedback"></div>
-<p id="restart-note" hidden>Restart reloads all open GPU Lab tabs and app windows. Their routes, experiment inputs and results are restored. A window that is busy or cannot save its work will block the restart.</p></section>
-<section aria-labelledby="offline-title"><h3 id="offline-title" tabindex="-1">Offline access</h3><p id="offline-status" role="status">Not saved for offline use</p>
-<p id="offline-size"></p><p>Downloads and updates include all lessons, recordings, browser simulators, the CUDA compiler, diagrams and example files for offline use. Desktop execution needs separate PyTorch or CUDA/GPGPU-Sim tools; their installations are not part of this offline download. External links need internet access.</p>
-<div class="status-actions"><button id="save-offline" type="button">Download for offline use</button><button id="remove-offline" type="button" hidden>Remove offline copy</button></div>
-<div id="offline-download-feedback"><div id="download-progress" hidden><label for="asset-progress">Verified download progress</label><progress id="asset-progress"></progress><p id="progress-text" role="status"></p><button id="cancel-download" type="button">Cancel download</button></div></div>
-<div id="remove-confirmation" hidden><p>Remove GPU Lab’s downloaded files from this browser? Your experiment work, preferences and other apps will be kept.</p><button id="confirm-remove" type="button">Remove downloaded files</button><button id="cancel-remove" type="button">Keep offline copy</button></div></section>
-<p id="app-status-error" role="status"></p>
+<div id="offline-download-feedback"><div id="download-progress" hidden><label id="download-progress-label" for="asset-progress">Checking files</label><progress id="asset-progress"></progress><p id="progress-text" role="status"></p><p id="download-behaviour"></p><button id="cancel-download" type="button">Cancel download</button></div></div>
+<p id="restart-note" hidden>Restart reloads your open CUDA C++ Lab windows and restores their lessons and saved work. Finish any running experiment first.</p></section>
+<details id="app-status-details"><summary>Version and download details</summary><p id="running-version"></p><p id="release-detail"></p>
+<button id="check-update" type="button">Check for updates</button>
+<p>Downloads include all lessons, recordings, diagrams, examples, browser simulators and the CUDA compiler. Browser storage overhead is additional. External links need internet access.</p>
+<p>Running examples outside the browser needs separate PyTorch or CUDA/GPGPU-Sim tools.</p>
+<button id="remove-offline" type="button" hidden>Remove offline copy</button>
+<div id="remove-confirmation" hidden><p>Remove CUDA C++ Lab’s downloaded files from this browser? Your experiment work, preferences and other apps will be kept.</p><button id="confirm-remove" type="button">Remove downloaded files</button><button id="cancel-remove" type="button">Keep offline copy</button></div></details>
+${installHelp}
 </dialog>
 <div id="update-announcement" class="update-announcement" role="status"></div>
 <div id="update-toast" class="update-toast" role="group" aria-labelledby="update-toast-message" hidden>
-<p id="update-toast-message">A new version of GPU Lab is available.</p>
+<p id="update-toast-message">A new version of CUDA C++ Lab is available.</p>
 <div class="status-actions"><button id="review-update" type="button" aria-haspopup="dialog">Review update</button><button id="dismiss-update" type="button">Later</button></div>
 </div>`;
 export async function buildOffline(directory, identity = { commit: null, date: null }) {
@@ -45,7 +48,17 @@ export async function buildOffline(directory, identity = { commit: null, date: n
       .replace('</body>', `${panel}</body>`)
       .replace('</head>', `<meta name="gpu-base" content="${base}"><meta name="gpu-release" content="__BUILD_ID__"><script type="module" src="${base}src/offline.mjs"></script></head>`);
     // Pin executable assets to this release even before a worker controls the page.
-    html = html.replace(/((?:src|href|poster)=")(\.\/|\.\.\/)?(src\/|assets\/)/g, `$1${base}releases/__BUILD_ID__/$3`);
+    html = html.replace(/((?:src|href|poster)=")(\.\/|\.\.\/)?(src\/|assets\/|examples\/)/g, `$1${base}releases/__BUILD_ID__/$3`);
+    // Keep an embedded editor on its parent lesson's release. Query pinning
+    // preserves the document's normal base URL for its relative assets/metadata.
+    html=html.replace(/(<iframe\b[^>]*\bsrc=")([^"]+)"/g,(whole,prefix,source)=>{
+      const decoded=source.replaceAll('&amp;','&');
+      const target=new URL(decoded,new URL(path,'https://build.invalid/'));
+      if(target.origin!=='https://build.invalid'||!files.includes(target.pathname.slice(1)))return whole;
+      target.searchParams.set('gpu-release','__BUILD_ID__');
+      const pinned=decoded.split(/[?#]/)[0]+target.search+target.hash;
+      return prefix+pinned.replaceAll('&','&amp;')+'"';
+    });
     await writeFile(`${directory}/${path}`, html);
   }
   const worker = await readFile(new URL('./service-worker.js', import.meta.url), 'utf8');

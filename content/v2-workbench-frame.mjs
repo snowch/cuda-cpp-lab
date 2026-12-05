@@ -1,10 +1,10 @@
 // Copyright © 2026 Christopher Snow.
-import { mountFirstKernelFocus } from '../src/v2-editor-focus.mjs';
+import { warmToolchain } from './v2-warm-toolchain.mjs';
 import { practicalRuntime } from './v2-practical-source.mjs';
 // The two standalone builds share the DOM contract of cuda-sim-wasm's workbench.
 export function workbenchFrame(html, {compilerBase, compilerParts} = {}) {
   if (!html.includes('lab.arrayProgram')) throw new Error('This workbench must support complete CUDA programs.');
-  html = practicalRuntime(html);
+  html = warmToolchain(practicalRuntime(html));
   if (compilerBase) {
     const marker = "\nconst editor = document.querySelector('#source');";
     if (!html.includes(marker)) throw new Error('The CUDA workbench initialisation changed.');
@@ -13,10 +13,10 @@ for (const [index, asset] of lab.assets.compiler.entries()) {
   asset.parts = ${JSON.stringify(compilerParts)}[index].map(name => new URL(${JSON.stringify(compilerBase)} + name, location.href).href);
   delete asset.url;
 }${marker}`).replace('The first run downloads about 127 MiB of compiler assets.',
-      'Compiler assets are included in App status downloads and updates.')
-      .replace('</body>', '<script type="module" src="../src/v2-workbench-state.mjs"></script></body>');
+      'The first run loads the compiler. Offline course downloads include those files.')
+      .replace('</body>', '<script type="module" src="../src/v2-workbench-state.mjs"></script><script type="module" src="../src/code-runner-client.mjs"></script></body>');
   }
-  return html.replace('</head>', `<style>
+  return html.replace('</head>', `<link rel="stylesheet" href="../src/code-runner.css"><style>
 html[data-inline] body { min-height:0; background:transparent; }
 html[data-inline] main { width:100%; padding:2px; }
 html[data-inline] main>header,html[data-inline] .task { display:none; }
@@ -59,44 +59,25 @@ html[data-inline] .source-focus code { font-family:var(--mono); }
 html[data-inline="hello"] textarea { font-size:16px; }
 html[data-inline] .source-focus button { margin-top:8px; min-height:44px; }
 html[data-inline] #source-focus-missing { margin-top:8px; color:#b8cdc4; }
-html[data-inline] .source-editor { background:#0f211d; border-radius:7px; }
-html[data-inline] .source-editor textarea {
-  --source-neutral-ink:#edf8f1;
-  --source-lesson-ink:#8fcbff;
-  --source-target-ink:#ffe09a;
+html[data-inline] .source-editor { position:relative; background:#0f211d; border-radius:7px; }
+html[data-inline] .source-editor > .source-ink {
+  position:absolute; inset:0; width:100%; height:100%; max-height:none; margin:0;
+  border:1px solid transparent; border-radius:7px; background:transparent;
+  overflow:hidden; white-space:pre; pointer-events:none; color:#edf8f1;
 }
-@supports ((background-clip:text) or (-webkit-background-clip:text)) {
-  html[data-inline] textarea.has-source-focus {
-    background-image:var(--source-focus-ink);
-    background-color:transparent;
-    background-clip:text;
-    -webkit-background-clip:text;
-    color:transparent;
-    caret-color:var(--source-neutral-ink);
-    background-size:100% var(--source-focus-height);
-    background-attachment:local;
-    background-position:0 0;
-    background-repeat:no-repeat;
-  }
-  /* Firefox scrolls the text mask but needs an explicit ink offset. */
-  @supports (-moz-appearance:none) {
-    html[data-inline] textarea.has-source-focus {
-      background-position:0 var(--source-focus-scroll-top, 0px);
-    }
-  }
-  html[data-inline] textarea.has-source-focus::selection {
-    color:#edf8f1;
-    background-color:#355b50;
-  }
+html[data-inline] .source-lesson-ink { color:#8fcbff; }
+html[data-inline] .source-target-ink { color:#ffe09a; }
+html[data-inline] .source-editor textarea.has-source-focus {
+  position:relative; background:transparent; color:transparent;
+  -webkit-text-fill-color:transparent; caret-color:#edf8f1;
+}
+html[data-inline] textarea.has-source-focus::selection {
+  color:#edf8f1; -webkit-text-fill-color:#edf8f1; background-color:#355b50;
 }
 @media(forced-colors:active) {
-  html[data-inline] textarea.has-source-focus {
-    background-image:none;
-    background-clip:border-box;
-    -webkit-background-clip:border-box;
-    background-color:Canvas;
-    color:CanvasText;
-    caret-color:CanvasText;
+  html[data-inline] .source-editor > .source-ink { display:none; }
+  html[data-inline] .source-editor textarea.has-source-focus {
+    background:Canvas; color:CanvasText; -webkit-text-fill-color:CanvasText; caret-color:CanvasText;
   }
   html[data-inline] .source-editor { background:Canvas; }
 }
@@ -110,40 +91,11 @@ if (inlineMode && /^[a-z0-9-]+$/.test(inlineMode)) {
   document.documentElement.dataset.program = 'true';
 }
 </script></head>`)
-    .replace('</body>', `<script>
+    .replace('</body>', `<script type="module" src="../src/v2-editor-focus.mjs"></script><script>
 if (document.documentElement.dataset.inline) {
-  ${mountFirstKernelFocus.toString()}
-  if (inlineMode === 'hello') mountFirstKernelFocus(editor, reset);
-  const filename = profile === 'hello' ? 'hello.cu' : advanced || inlineMode === 'coalescing' ? inlineMode + '.cu' : 'runKernel.cu';
-  const toolbar = document.createElement('details');
-  toolbar.className = 'kernel-tools';
-  toolbar.id = 'editor-tools';
-  const toolTitle = document.createElement('summary');
-  toolTitle.textContent = 'Editor tools';
-  const toolActions = document.createElement('div');
-  toolActions.className = 'kernel-tool-actions';
-  const exportSource = document.createElement('button');
-  exportSource.type = 'button';
-  exportSource.textContent = 'Export .cu';
-  exportSource.addEventListener('click', () => {
-    const url = URL.createObjectURL(new Blob([editor.value], { type: 'text/plain' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.hidden = true;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  });
-  toolActions.append(reset, exportSource);
-  toolbar.append(toolTitle, toolActions);
-  const compilerNote = document.querySelector('.card > .note');
-  if (compilerNote) toolbar.append(compilerNote);
   const label = document.querySelector('.editor-label');
   label.querySelector('label').textContent = filename;
   editor.setAttribute('aria-label', 'CUDA source');
-  label.querySelector('span').replaceWith(toolbar);
   document.querySelector('#output-title').textContent = 'Console · simulated output';
   const shortcut = document.createElement('span');
   shortcut.className = 'kernel-shortcut';

@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT/'test-results/recording-context').mkdir(parents=True,exist_ok=True)
 PORT = 5182
-URL = f'http://127.0.0.1:{PORT}/gpu-lab/'
+URL = f'http://127.0.0.1:{PORT}/cuda-cpp-lab/'
 recordings=[]
 for video in sorted((ROOT/'assets/media').rglob('*.mp4')):
     slug=video.parent.name
@@ -46,7 +46,7 @@ try:
         if os.environ.get('CHROMIUM_PATH'):
             options['executable_path'] = os.environ['CHROMIUM_PATH']
         browser = p.chromium.launch(**options)
-        representative={'first-kernel','inside-sm','reduction','matmul','v2-reduction',
+        representative={'first-kernel','v2-reduction',
                         'v2-matmul','v2-tensor-cores','v2-token-routing'}
         for width, theme in [(390, 'light'), (390, 'dark'), (820, 'light'),
                              (820, 'dark'), (1440, 'light'), (1440, 'dark')]:
@@ -59,7 +59,8 @@ try:
                 key = item['key']
                 current = key.startswith('v2-') or key == 'first-kernel'
                 slug = key[3:] if key.startswith('v2-') else key
-                route = f'v2/{slug}.html' if current else f'lessons/{slug}{"" if slug=="inside-sm" else "-video"}.html'
+                assert current, 'Only current-course recordings should be published'
+                route = f'v2/{slug}.html'
                 page.goto(URL + route)
                 page.wait_for_load_state('load')
                 video = page.locator('video')
@@ -77,15 +78,18 @@ try:
                 assert abs(video.evaluate('v=>v.duration')-item['durationSeconds'])<1, key
                 metadata = (json.loads((ROOT/'content/v2-media.json').read_text())[slug] if key.startswith('v2-')
                             else json.loads((ROOT/f'content/{slug}-media.json').read_text()))
-                cue = metadata['cues'][-1]
+                cue = metadata.get('displayCues',metadata['cues'])[-1]
                 target = (cue['start']+cue['end'])/2
                 video.evaluate('(v,time)=>{v.currentTime=time;return v.play()}', target)
                 page.wait_for_function('time=>document.querySelector("video").currentTime>time+.1', arg=target)
                 video.evaluate('v=>{v.pause();v.playbackRate=1.25}')
+                # Seeking/playback can advance past a short final display cue
+                # before the pause command reaches the browser.
+                video.evaluate('(v,time)=>{v.currentTime=time}',target)
                 page.wait_for_function('text=>[...document.querySelector("video").textTracks[0].activeCues||[]].some(c=>c.text===text)',arg=cue['text'])
                 assert video.evaluate('v=>v.textTracks[0].mode')=='showing', key
                 if key in ['first-kernel','v2-one-thread-one-element']:
-                    assert video.evaluate('v=>[...v.textTracks[0].activeCues].every(c=>c.line===0)'), key
+                    assert video.evaluate('v=>[...v.textTracks[0].activeCues].every(c=>c.line==="auto"&&c.position===50&&c.size===92)'), key
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), key
                 transcript = page.locator('.sm-transcript > summary')
                 transcript.focus();page.keyboard.press('Enter')
@@ -103,7 +107,7 @@ try:
                 page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
                 assert video.evaluate('v=>v.paused&&v.playbackRate===1.25'), key
                 expect(page.locator('.sm-transcript')).to_have_attribute('open', '')
-                if key in ['first-kernel','inside-sm','v2-reduction','v2-matmul','v2-tensor-cores','v2-token-routing']:
+                if key in ['first-kernel','v2-reduction','v2-matmul','v2-tensor-cores','v2-token-routing']:
                     video.screenshot(path=str(ROOT/f'test-results/recording-{key}-{width}-{theme}.png'))
                 if theme=='light' and width in [390,1440]:
                     page.locator('.sm-transcript > summary').press('Enter')

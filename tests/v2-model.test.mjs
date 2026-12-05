@@ -76,7 +76,7 @@ test('the 20 model lessons have exercises, transfer prompts and local CUDA refer
     assert.match(page, /Compare your explanation/);
     assert.match(page, /Compare your answer/);
     assert.match(page, /docs.nvidia.com/);
-    assert.doesNotMatch(page, /Explore this topic in GPU Lab V1/);
+    assert.doesNotMatch(page, /Explore this topic in CUDA C\+\+ Lab V1/);
   }
 });
 
@@ -98,7 +98,7 @@ test('the first lesson introduces a single launch before array indexing', () => 
     diagram < recording && recording < references);
   assert.match(page, /hello&lt;&lt;&lt;1, 1&gt;&gt;&gt;\(output\);/);
   assert.match(page, /kind="captions"/);
-  assert.doesNotMatch(page, /Explore this topic in GPU Lab V1/);
+  assert.doesNotMatch(page, /Explore this topic in CUDA C\+\+ Lab V1/);
 });
 
 test('every guided source variant produces its expected prediction and trace', () => {
@@ -177,7 +177,7 @@ test('editor introductions do not present synthetic model assumptions as CUDA ru
   for (const lesson of v2Course.filter(lesson => lessonContexts[lesson.slug]?.introduction)) {
     const page = renderV2Lesson(lesson, s => s + '.html', s => '../lessons/' + s + '.html', './cuda-source-workbench.html');
     const editor = page.indexOf('data-kernel-workbench=');
-    const model = page.indexOf('Explore the model:');
+    const model = page.indexOf('class="more-settings v2-starter-model"');
     const assumption = page.indexOf(guidedLessons[lesson.slug].before.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'));
     assert.ok(editor < model && model < assumption, lesson.slug);
   }
@@ -188,10 +188,10 @@ test('all 21 lessons pair each reference with its question without repeated sour
   for (const lesson of v2Course) {
     const html = renderV2References(lesson.slug);
     const urls = [...html.matchAll(/href="([^"]+)"/g)].map(match => match[1]);
-    assert.equal(urls.length, 2, lesson.slug);
-    assert.equal(new Set(urls).size, 2, lesson.slug);
-    assert.equal((html.match(/class="v2-reference-question"/g) ?? []).length, 2, lesson.slug);
-    assert.equal((html.match(/Compare your answer/g) ?? []).length, 2, lesson.slug);
+    assert.equal(urls.length, lesson.slug==='first-kernel'?3:2, lesson.slug);
+    assert.equal(new Set(urls).size, lesson.slug==='first-kernel'?3:2, lesson.slug);
+    assert.equal((html.match(/class="v2-reference-question"/g) ?? []).length, lesson.slug==='first-kernel'?3:2, lesson.slug);
+    assert.equal((html.match(/Compare your answer/g) ?? []).length, lesson.slug==='first-kernel'?3:2, lesson.slug);
     assert.doesNotMatch(html, /data-v2-resource="documentation"/);
   }
 });
@@ -201,7 +201,7 @@ test('every breadcrumb contains all course destinations and one marked current l
   for (const lesson of allLessons) {
     const html = courseBreadcrumb(lesson, (slug,part) => slug === 'contents' ? '../' + (part ? '#'+part : '') : './'+slug+'.html');
     assert.equal((html.match(/class="v2-course-part"/g) ?? []).length,4);
-    assert.equal((html.match(/class="v2-course-part"[^>]* open/g) ?? []).length,1);
+    assert.doesNotMatch(html,/<details class="v2-course-part"/);
     for(const item of allLessons) assert.ok(html.includes('href="./'+item.slug+'.html"'),lesson.slug);
     assert.match(html,/aria-label="Course contents"/);
     assert.match(html,new RegExp('href="\\./'+lesson.slug+'\\.html" aria-current="page"'));

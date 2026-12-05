@@ -2,18 +2,27 @@
 
 Copyright © 2026 Christopher Snow.
 
-GPU Lab uses the same narration workflow as
+CUDA C++ Lab uses the same narration workflow as
 [Common Ground](https://github.com/snowch/common-ground-social-psychology/blob/main/production/README.md):
 the [record-demo skill](https://github.com/snowch/claude-skills/blob/c9a7c521568632aa216932f4c965df386498602a/plugins/demo-video/skills/record-demo/SKILL.md)
 at commit `c9a7c521568632aa216932f4c965df386498602a`. Settings are Kokoro-82M
 v1.0, `af_heart`, speed 1.0, ONNX CPU. The original skill verifies model and voice
 files against pinned SHA-256 hashes. No speech service or GPU is used.
 
-The complete production covers 42 videos, including recordings retained for
-bookmarked course pages. The first two current lessons now use progressive
-hardware walkthroughs; their scripts and figures connect source, working values
-and physical resources. The remaining recordings retain their original scripts.
-Speech forms clarify pronunciation separately from canonical captions.
+The published course contains 21 videos. Unused V1 recordings and their decks
+have been retired; the first-kernel recording keeps its existing media URL.
+Each recording connects its example to GPU memory, execution resources or
+coordination, with an observable outcome and a new prediction before comparison.
+The first two establish execution, copying and array indices; later recordings
+add block-local warps, caches, shared storage, matrix hardware and dependencies.
+Values come from course models or checked starter contracts.
+
+Storyboards use [Instructional Design](https://github.com/joelrkohlman/instructional-design/blob/main/SKILL.md)
+for the learning sequence and [Frontend Design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)
+for hierarchy, typography, spacing and readable diagrams. Speech forms clarify
+pronunciation and add processing beats separately from canonical captions.
+Keep native captions and paused playback controls clear of source and data;
+inspect both inline phone playback and landscape fullscreen before exporting.
 
 Before writing a walkthrough, read the parent lesson's application question as
 well as its example. Choose a different case or question and show a relationship
@@ -57,15 +66,18 @@ in resumable batches; unchanged WAVs retain their completed screens.
 ## Exports and verification
 
 Frames render directly at 3840 × 2160. A size gate rejects incorrect dimensions;
-720p/1080p images are not stretched to 4K. Existing Plex typography, teal palette
-and GPU diagrams are retained. Inside an SM uses its approved vector PDF.
+720p/1080p images are not stretched to 4K. Frames use the course’s Plex typography and teal/blue palette with original GPU
+diagrams.
 
 Exports use H.264 at 30 fps, AAC at 160 kbps/48 kHz, a −16 LUFS target and a
 −1.5 dB true-peak target. CRF 18 retains code and diagram detail; the FFmpeg preset
 controls encoding cost; the default is `veryfast`. Colour conversion precedes
 frame repetition so each still is converted once. Captions follow measured cue lengths with deliberate
 inter-cue and scene pauses. Videos contain English soft subtitles and also ship
-WebVTT for the browser. Existing URLs stay stable.
+WebVTT for the browser. Existing URLs stay stable. For all current lessons,
+short display captions subdivide measured narration cues without changing their
+wording. Metadata keeps `cues` for speech screening and `displayCues` for seeking
+the displayed text. Display boundaries are interpolated, not forced word alignment.
 
 For these static decks, the exporter encodes a closed four-second group of
 frames for each scene, then repeats those packets for the scene's measured

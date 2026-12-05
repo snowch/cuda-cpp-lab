@@ -22,7 +22,7 @@ def serve():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    url = f'http://127.0.0.1:{port}/gpu-lab/'
+    url = f'http://127.0.0.1:{port}/cuda-cpp-lab/'
     process = subprocess.Popen(
         ['node', 'scripts/serve.mjs', '--dist'],
         cwd=ROOT, env={**os.environ, 'PORT': str(port)}, stdout=subprocess.DEVNULL,
@@ -91,6 +91,8 @@ CHECKS = {
 
 def lesson_context(browser, compiler_url):
     context = browser.new_context(viewport={'width': 820, 'height': 1080})
+    # First-run onboarding is covered by code_runner_browser.py.
+    context.add_init_script("try{localStorage.setItem('gpu-lab:code-runner-intro:3','1')}catch{}")
     if compiler_url:
         def redirect_compiler(route):
             filename = route.request.url.rsplit('/', 1)[-1]

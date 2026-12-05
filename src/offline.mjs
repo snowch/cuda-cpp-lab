@@ -1,3 +1,4 @@
+import { mountHeaderControls } from "./header-controls.mjs";
 // Copyright © 2026 Christopher Snow.
 import './experiment-state.mjs';
 import {readReleaseMetadata} from './release-metadata.mjs';
@@ -6,23 +7,30 @@ const base = new URL(document.querySelector('meta[name="gpu-base"]').content, lo
 const running = document.querySelector('meta[name="gpu-release"]').content;
 const dialog = $('app-status-dialog');
 const offlineButton = $('app-status-open');
-const updateButton = $('app-status-summary');
 const toast = $('update-toast');
 const updateNoticeKey = `gpu-lab:${base.href}:update-notices`;
-let registration, worker, latest, runningRelease, snapshot = {}, checking, lastCheck = 0, checkingAbort;
-let downloading = false, restarting = false, mode, removed = false, refreshGeneration = 0, cacheLifetime = 0;
+let noticeTimer, toastRelease;
+const noticedReleases = new Set();
+let registration, worker, latest, runningRelease, snapshot = {}, checking, lastCheck = 0, checkingAbort, connecting, runningMetadata,retryingCheck=false;
+let downloading = false, cancelling = false, restarting = false, mode, removed = false, refreshGeneration = 0, cacheLifetime = 0;
 let version = navigator.onLine ? 'Checking for updates' : 'Cannot check for updates';
 const supported = 'serviceWorker' in navigator && isSecureContext && 'caches' in self;
 let unavailable = !supported;
 let remembered = false, remembering, connected = false;
-let returnFocus, noticeTimer, toastRelease;
-const noticedReleases = new Set();
-const bytes = n => `${n.toLocaleString('en-GB')} bytes (${(n / 1048576).toFixed(2)} MiB)`;
-function error(message = '') { $('app-status-error').textContent = message; }
-
+let backgroundDownload,backgroundProgress,resumeWork,resumeTimer,downloadCancelled=false,localDownloadId,downloadWork,preparingRestart;
+const progressSize = n => `${(n / 1000000).toFixed(1)} MB`;
+const currentCourseDownloaded = () => Boolean(snapshot.offlineReady && (!snapshot.active || snapshot.active === running));
+function error(message = '',source='operation') {
+  const element=$('app-status-error');
+  if(element.textContent!==message)element.textContent=message;
+  element.dataset.source=source;
+  const owner=source.startsWith('download')?$(mode==='update'?'update-download-feedback':'offline-download-feedback'):$('app-status-feedback');
+  if(element.parentElement!==owner)owner.append(element);
+}
 function readUpdateNotices() {
   try {
-    return JSON.parse(localStorage.getItem(updateNoticeKey) || '[]');
+    const notices = JSON.parse(localStorage.getItem(updateNoticeKey) || '[]');
+    return Array.isArray(notices) ? notices : [];
   } catch {
     return [];
   }
@@ -33,29 +41,41 @@ function hideToast() {
   toast.hidden = true;
   toastRelease = null;
   $('update-announcement').textContent = '';
-  if (restoreFocus) (updateButton.hidden ? offlineButton : updateButton).focus({ preventScroll: true });
+  if (restoreFocus && !dialog.open) offlineButton.focus({ preventScroll: true });
+}
+
+function offeredNoticeRelease() {
+  const release = latest?.id;
+  // A completed metadata check offers an update; a transfer or prepared
+  // replacement already has its own course-status feedback.
+  return release && release !== running && snapshot.pending !== release &&
+    version === 'Update available' && !checking && !downloading && !downloadWork &&
+    !preparingRestart && !restarting && !cancelling &&
+    !snapshot.download?.busy && !snapshot.download?.wanted && !dialog.open ? release : null;
+}
+
+function learnerIdle() {
+  return document.visibilityState === 'visible' && document.hasFocus() &&
+    !window.gpuLabCodeRunner?.busy &&
+    !document.querySelector('dialog[open], #code-runner-open[aria-expanded="true"], main [aria-busy="true"]') &&
+    !document.activeElement?.closest('main :is(input, textarea, select, iframe, [contenteditable]:not([contenteditable="false"]))');
 }
 
 function scheduleUpdateNotice() {
   if (window !== window.top) return;
   clearTimeout(noticeTimer);
-  const release = latest?.id;
-  const available = release && release !== running && snapshot.pending !== release && !downloading && !dialog.open;
-  if (!toast.hidden && (!available || toastRelease !== release)) hideToast();
-  if (!available || noticedReleases.has(release)) return;
+  const release = offeredNoticeRelease();
+  if (!toast.hidden && (!release || toastRelease !== release || !learnerIdle())) hideToast();
+  if (!release || noticedReleases.has(release) || !learnerIdle()) return;
   noticeTimer = setTimeout(() => {
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
-    // The learner may be editing or running code inside a lesson frame.
-    if (document.activeElement?.closest('main :is(input, textarea, select, iframe, [contenteditable="true"])') ||
-        document.querySelector('main [aria-busy="true"]')) return;
+    if (offeredNoticeRelease() !== release || !learnerIdle()) return;
     noticedReleases.add(release);
     const notices = readUpdateNotices();
-    if (Array.isArray(notices) && notices.includes(release)) return;
+    if (notices.includes(release)) return;
     try {
-      const recent = Array.isArray(notices) ? notices.slice(-19) : [];
-      localStorage.setItem(updateNoticeKey, JSON.stringify([...recent, release]));
+      localStorage.setItem(updateNoticeKey, JSON.stringify([...notices.slice(-19), release]));
     } catch {
-      // Keep the notice once per page if the browser blocks storage.
+      // Keep the notice once per page if storage is unavailable.
     }
     toastRelease = release;
     toast.hidden = false;
@@ -64,44 +84,93 @@ function scheduleUpdateNotice() {
 }
 
 function render() {
+  const focused=document.activeElement;
+  const job=snapshot.download;
+  const locked=Boolean(downloadWork||preparingRestart)||downloading||Boolean(job?.busy);
+  const active=Boolean(preparingRestart)||((Boolean(downloadWork)||downloading)&&!downloadCancelled)||Boolean(job?.busy);
+  const stopping=cancelling&&active;
+  const requested=Boolean(job?.wanted&&job.state!=='ready');
+  if(job&&!downloading&&!downloadWork&&$('app-status-error').dataset.source!=='download-start')mode=job.mode;
   const progress = $('download-progress');
   const feedback = $(mode === 'update' ? 'update-download-feedback' : 'offline-download-feedback');
   // Move the single progress/cancel group only when its owning action changes.
   // Repeated status refreshes must preserve focus inside the group.
   if (progress.parentElement !== feedback) feedback.append(progress);
-  const pending = snapshot.pending && snapshot.pending !== running;
+  progress.hidden=cancelling||!(active||requested);
+  if(job&&!downloading&&!preparingRestart)showProgress({bytes:job.bytes,total:job.total,stage:job.stage});
+  const notice=$('download-behaviour');
+  notice.textContent=job?.error?'':requested&&!navigator.onLine?'Waiting for a connection. Completed files are kept.':job?.state==='background'?'Your browser can continue this download in the background.':preparingRestart||job?.state==='verifying'?'All files must pass verification before the download is ready.':'Completed files are kept. Return here to resume if your browser pauses the download.';
+  if(job?.error&&!downloading&&!downloadWork&&$('app-status-error').dataset.source!=='download-start')error(job.error,'download');
+  else if($('app-status-error').dataset.source==='download')error('');
+  if($('app-status-error').dataset.source?.startsWith('download')&&$('app-status-error').parentElement!==feedback)feedback.append($('app-status-error'));
+  const pending = snapshot.pending && (snapshot.pending !== running || snapshot.active !== running);
+  const relevantPending = pending && (!latest || snapshot.pending===latest.id);
   const available = latest && latest.id !== running;
-  const ready = pending && snapshot.pendingReady;
-  $('version-status').textContent = downloading && mode === 'update' ? 'Downloading update' : ready ? 'Update ready' : version;
-  updateButton.hidden = !(available || pending);
-  updateButton.textContent = ready ? 'Update ready' : 'Update available';
-  $('download-update').hidden = !available || Boolean(ready && snapshot.pending === latest.id);
-  $('download-update').disabled = downloading || !supported;
-  $('restart-update').hidden = !ready; $('later-update').hidden = !ready;
-  $('restart-note').hidden = !ready;
-  $('check-update').disabled = Boolean(checking);
-  $('check-update').textContent = version === 'Couldn’t check for updates' ? 'Retry' : 'Check for updates';
-  let offline = unavailable ? 'Offline access unavailable' : downloading && mode === 'offline' ? 'Saving for offline use' : snapshot.offlineReady ? 'Available offline' : ready ? 'Available after restarting update' : snapshot.saved || snapshot.partial ? 'Offline download incomplete' : 'Not saved for offline use';
-  $('offline-status').textContent = offline;
-  $('offline-status').dataset.state = snapshot.offlineReady ? 'ready' : 'unavailable';
-  const release = runningRelease;
-  $('offline-size').textContent = release ? `Complete app: ${bytes(release.bytes)}. Includes all required files; browser storage overhead is additional.` : 'The download size is unavailable. Connect to the internet and retry.';
-  $('offline-size').hidden = Boolean(ready && !snapshot.offlineReady);
-  $('save-offline').hidden = Boolean(snapshot.offlineReady || ready) || !supported;
-  $('save-offline').disabled = downloading || !release;
-  $('save-offline').textContent = unavailable ? 'Retry offline access' : snapshot.partial === running ? 'Resume download' : snapshot.saved ? 'Repair offline copy' : 'Download for offline use';
-  offlineButton.textContent = unavailable ? 'Offline access'
-    : downloading && mode === 'offline' ? 'Saving…'
-    : snapshot.offlineReady ? 'Available offline'
-    : ready ? 'Restart to save'
-    : snapshot.partial === running ? 'Resume download'
-    : snapshot.saved ? 'Repair offline copy'
-    : 'Save offline';
-  offlineButton.dataset.saved = Boolean(snapshot.offlineReady);
-  $('remove-offline').hidden = !supported || !(snapshot.saved || snapshot.partial || snapshot.active || snapshot.pending);
-  $('remove-offline').disabled = downloading;
-  const cacheNote = cacheLifetime ? ` The host may take up to ${Math.ceil(cacheLifetime/60)} minutes to show a new deployment.` : '';
-  $('version-detail').textContent = !supported ? 'This browser cannot save or prepare updates here. You can keep using GPU Lab online.' : latest && available ? `Deployed release ${latest.commit?.slice(0, 7) || latest.id.slice(0, 7)}${latest.date ? ' · ' + latest.date : ''}. Download: ${bytes(latest.bytes)}.${cacheNote}` : latest && cacheLifetime ? 'The published release matches this app.'+cacheNote : version === 'Cannot check for updates' ? 'You are offline. Saved files remain usable; the published version cannot be checked.' : version === 'Couldn’t check for updates' ? 'The deployed release could not be verified. Try again when connected.' : '';
+  const ready = relevantPending && snapshot.pendingReady;
+  const incomplete=available&&snapshot.partial===latest.id;
+  const transferring=active||requested||cancelling;
+  const downloaded=currentCourseDownloaded();
+  const otherCourseDownloaded=snapshot.offlineReady&&!downloaded;
+  const hasOfflineCopy=Boolean(snapshot.saved||snapshot.pendingSaved);
+  const repair=hasOfflineCopy&&!downloaded&&!otherCourseDownloaded&&!available&&(!snapshot.active||snapshot.active===running);
+  const offlineAction=repair?'Repair offline copy':hasOfflineCopy?'Update offline copy':'Save offline copy';
+  const failedCheck=['Cannot check for updates','Couldn’t check for updates'].includes(version);
+  const offlineTransfer=transferring&&mode==='offline';
+  const verifying=Boolean(preparingRestart)||job?.state==='verifying';
+  let status=stopping?'Stopping download':active?verifying?(mode==='update'?'Checking update':'Checking download'):(mode==='update'?'Downloading update':'Downloading course'):requested?(mode==='update'?'Update download paused':'Download paused'):ready?'Update downloaded and checked':incomplete?'Update download incomplete':version;
+  if(!transferring&&!ready&&!available){
+    if(downloaded)status=version==='Up to date'?'Up to date. Downloaded and ready to use offline.':'Downloaded and ready to use offline.';
+    else if(otherCourseDownloaded&&version==='Up to date')status='Up to date online. The offline copy is a different version.';
+    else if(!otherCourseDownloaded&&(snapshot.saved||snapshot.partial))status=version==='Up to date'?'Up to date. Offline download incomplete.':'Offline download incomplete';
+    else if(version==='Up to date')status='Up to date online. Not saved for offline use.';
+  }
+  // Keep the existing update/offline status slots for older pinned clients,
+  // but expose one message under Course status in the current interface.
+  $("app-status-open").dataset.offlineState = transferring ? "busy" : (available || relevantPending || ready) ? "update" : downloaded && !(typeof checkingCopy !== "undefined" && checkingCopy) ? "saved" : "none";
+  $('version-status').textContent=status;
+  $('course-ready-icon').toggleAttribute('hidden',transferring||Boolean(ready)||Boolean(available)||!downloaded||version!=='Up to date');
+  $('offline-status').textContent=offlineTransfer?status:unavailable?'Offline downloads are unavailable':downloaded?'Downloaded and ready to use offline.':otherCourseDownloaded?'A different version is saved and ready to use offline.':ready?'Downloaded update is ready after restarting.':snapshot.saved||snapshot.partial?'Offline download incomplete':'Not downloaded for offline use';
+  $('offline-status').dataset.state=downloaded||otherCourseDownloaded?'ready':'unavailable';
+  $('update-section').hidden=offlineTransfer;
+  // A failed online check says nothing about offline availability. Keep that
+  // fact visible when it is not already stated in the primary status.
+  const primaryStatesOffline=downloaded||ready||(!otherCourseDownloaded&&(snapshot.saved||snapshot.partial));
+  const savedCopyAlongsideUpdate=available&&!transferring&&!ready&&(downloaded||otherCourseDownloaded);
+  $('offline-section').hidden=!offlineTransfer&&!savedCopyAlongsideUpdate&&!(failedCheck&&!transferring&&!primaryStatesOffline);
+  $('app-status-summary').textContent=ready?'Update ready':transferring?status:available||relevantPending?'Update available':version==='Up to date'?'Up to date online':downloaded?'Downloaded':'Check version';
+  $('app-status-details').hidden=transferring;
+  $('install-help').hidden=transferring;
+  $('download-update').hidden=locked||!supported||failedCheck||(!available&&(downloaded||ready))||Boolean(available&&ready&&snapshot.pending===latest.id);
+  $('download-update').disabled=locked||Boolean(checking)||!(available?latest:runningRelease);
+  $('download-update').textContent=offlineAction;
+  $('download-update').classList.toggle('primary',!ready);
+  $('restart-update').hidden=!ready;$('later-update').hidden=!ready;
+  $('restart-note').hidden=!ready;
+  $('restart-update').disabled=restarting||locked||Boolean(checking);
+  $('check-update').disabled=Boolean(checking);
+  $('check-update').hidden=transferring;
+  $('check-update').textContent='Check for updates';
+  $('retry-update').hidden=transferring||Boolean(ready)||!(failedCheck||retryingCheck);
+  $('retry-update').disabled=Boolean(checking)||retryingCheck;
+  $('retry-update').textContent=retryingCheck?'Checking…':'Retry';
+  const release=runningRelease;
+  $('retry-update').classList.toggle('primary',$('download-update').hidden&&$('restart-update').hidden);
+  $('offline-size').textContent=release?otherCourseDownloaded?`${progressSize(release.bytes)} for this version. Your saved offline copy remains available.`:repair?`${progressSize(release.bytes)} for the complete course, including recordings. Verified files are kept when repairing it.`:`${progressSize(release.bytes)} for the complete course, including recordings. Save the offline copy before disconnecting.`:'Connect to check the download size.';
+  $('offline-size').hidden=transferring||Boolean(downloaded||ready||available)||$('download-update').hidden;
+  $('remove-offline').hidden=!supported||!(snapshot.saved||snapshot.partial||snapshot.active||snapshot.pending);
+  const completeOfflineCopy=Boolean(snapshot.offlineReady||(snapshot.pendingReady&&snapshot.pendingSaved));
+  $('remove-offline').textContent=completeOfflineCopy?'Remove offline copy':'Clear saved files';
+  $('cancel-remove').textContent=completeOfflineCopy?'Keep offline copy':'Keep saved files';
+  $('remove-offline').disabled=locked;
+  const cacheNote=cacheLifetime?` The host may take up to ${Math.ceil(cacheLifetime/60)} minutes to show a new deployment.`:'';
+  $('version-detail').textContent=transferring||ready?'':!supported?'This browser cannot prepare downloads. You can keep using CUDA C++ Lab online.':unavailable?'Offline downloads are unavailable. Reopen App status to retry.':incomplete?`Completed files are kept. Click ${offlineAction} to finish the download.`:available?`Reload this page to read the latest published course online. ${hasOfflineCopy?'The saved offline copy changes only when you update it.':'The complete course is not saved for offline use.'} ${offlineAction} saves the complete course for offline use (${progressSize(latest.bytes)}). Your saved work is kept.`:version==='Cannot check for updates'?'Connect to check for updates.':version==='Couldn’t check for updates'?'Couldn’t check for updates. Connect to the internet and retry.':'';
+  $('release-detail').textContent=latest?`Published commit ${latest.commit?.slice(0,7)||latest.id.slice(0,7)}${latest.date?' · '+latest.date:''}. Offline copy size: ${progressSize(latest.bytes)}.${cacheNote}`:'';
+  // State changes hide the previous action. Keep keyboard users at the next
+  // useful control rather than dropping focus behind the modal.
+  if(dialog.open&&dialog.contains(focused)&&!focused.getClientRects().length){
+    const next=focused.id==='retry-update'?$('course-status'):['restart-update','cancel-download','download-update','retry-update','app-status-close'].map($).find(element=>element.getClientRects().length&&!element.disabled);
+    next?.focus({preventScroll:true});
+  }
   scheduleUpdateNotice();
 }
 function rpc(type, data = {}, progress) {
@@ -109,7 +178,7 @@ function rpc(type, data = {}, progress) {
     if (!worker) { reject(new Error('Offline access unavailable. Reopen App status to retry.')); return; }
     const channel = new MessageChannel();
     let timer;
-    const reset = () => { clearTimeout(timer); timer = setTimeout(() => { channel.port1.close(); reject(new Error('The operation did not respond. Reopen App status and retry.')); }, type === 'PREPARE' ? 30000 : 15000); };
+    const reset = () => { clearTimeout(timer); timer = setTimeout(() => { channel.port1.close(); reject(new Error('The operation did not respond. Reopen App status and retry.')); }, ['PREPARE','DOWNLOAD_PLAN'].includes(type) ? 30000 : 15000); };
     reset();
     channel.port1.onmessage = ({ data }) => {
       if (data.progress) { reset(); progress?.(data.progress); return; }
@@ -123,15 +192,46 @@ async function refresh() {
   if (!worker || removed) return;
   const generation = ++refreshGeneration;
   try {
-    const result = await rpc('STATUS');
+    let result = await rpc('STATUS');
+    if(!result.downloadVersion)result={...result,...await legacyInfo(result)};
+    if (generation !== refreshGeneration) return;
+    result=await recoverCompletedUpdate(result);
     if (generation !== refreshGeneration) return;
     snapshot = result; unavailable = false;
     runningRelease ||= snapshot.runningRelease;
-    render();
+    render();remember();
   } catch (failure) {
     if (generation !== refreshGeneration) return;
     unavailable = true; error(failure.message); render();
   }
+}
+function completedUpdateNeedsRestart(state) {
+  // Older installed workers can select a completed update before this pinned
+  // page restarts. A finished, consented request identifies that exact release.
+  const job=state.download;
+  return window===window.top&&!removed&&!restarting&&state.offlineReady&&
+    state.active!==running&&!state.pending&&job?.state==='ready'&&job.mode==='update'&&
+    !job.wanted&&state.downloadRelease?.id===state.active&&
+    (job.running===running||(localDownloadId&&job.id===localDownloadId)||latest?.id===state.active);
+}
+async function recoverCompletedUpdate(state) {
+  if(preparingRestart)return preparingRestart;
+  if(downloadCancelled||downloading||downloadWork||state.busy||!completedUpdateNeedsRestart(state))return state;
+  snapshot=state;mode='update';
+  // save:false asks both older and current workers to prepare an explicit
+  // restart. The already-saved complete copy retains its offline consent.
+  // Use the worker's verified manifest, rather than selecting a newer download.
+  preparingRestart=rpc('PREPARE',{release:state.downloadRelease,save:false},showProgress)
+    .catch(async failure=>{
+      // Another tab may be preparing the same restart in the installed worker.
+      const current=await rpc('STATUS');
+      if(downloadCancelled||current.busy||current.pendingReady)return current;
+      throw failure;
+    })
+    .then(async result=>result.downloadVersion?result:{...result,...await legacyInfo(result)})
+    .finally(()=>{preparingRestart=null;render();});
+  showProgress({bytes:0,total:state.downloadRelease.bytes});render();
+  return preparingRestart;
 }
 async function metadata(url, signal, options) {
   const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal, headers: { 'Cache-Control': 'no-cache' } });
@@ -166,11 +266,13 @@ async function check(force = false) {
         }
       }
     }
-    finally { clearTimeout(timer); checking = null; render(); }
+    finally { clearTimeout(timer); checking = null; render(); if(completedUpdateNeedsRestart(snapshot))refresh(); }
   })();
   render(); return checking;
 }
-async function connect() {
+function connect() {
+  if(connecting)return connecting;
+  connecting=(async()=>{
   if (!supported) { render(); return; }
   try {
     registration = await navigator.serviceWorker.register(new URL('sw.js', base), { scope: base.href, updateViaCache: 'none' });
@@ -181,16 +283,33 @@ async function connect() {
       await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('Offline access unavailable. Retry when browser storage is enabled.')), 8000))]);
       worker = registration.active;
     }
-    removed = false; await refresh(); connected = true; await remember();
+    removed = false; await refresh(); connected = true; await remember();resumeDownloads();
   } catch (failure) { unavailable = true; error(failure.message); render(); }
+  })().finally(()=>{connecting=null;});
+  return connecting;
 }
 async function remember() {
-  if (remembered || remembering || downloading || restarting || !connected || !worker || !runningRelease || removed || document.readyState !== 'complete') return remembering;
+  if (window!==window.top || remembering || downloading || restarting || snapshot.busy || !connected || !worker || !runningRelease || removed || document.readyState !== 'complete') return remembering;
   const prefix = new URL(`releases/${running}/`, base).href;
-  const paths = performance.getEntriesByType('resource').map(entry => entry.name).filter(url => url.startsWith(prefix)).map(url => url.slice(prefix.length).split('?')[0]);
-  paths.push(location.pathname.slice(base.pathname.length) || 'index.html');
+  const visited=new Set();
+  // The lesson owns retention for its embedded editors too. Separate frame
+  // requests can otherwise race the parent's explicit download operation.
+  function collect(target){
+    try{
+      const url=new URL(target.location.href);
+      if(!url.href.startsWith(base.href))return;
+      visited.add(url.href.startsWith(prefix)?url.href.slice(prefix.length).split(/[?#]/)[0]:url.pathname.slice(base.pathname.length)||'index.html');
+      for(const entry of target.performance.getEntriesByType('resource'))
+        if(entry.name.startsWith(prefix))visited.add(entry.name.slice(prefix.length).split(/[?#]/)[0]);
+      for(let index=0;index<target.frames.length;index++)collect(target.frames[index]);
+    }catch{/* Optional cross-origin frames cannot be retained by this course. */}
+  }
+  collect(window);
+  const paths=[...visited];
   remembering = (async () => {
-    if (snapshot.active !== running) await rpc('REMEMBER_PAGE', { release: runningRelease, paths });
+    // A verified saved running copy already contains this page. Avoid optional
+    // writes/status broadcasts from every tab when reading the saved course.
+    if (!remembered&&!currentCourseDownloaded()) await rpc('REMEMBER_PAGE', { release: runningRelease, paths });
     // Earlier updates cached the whole release without marking it available
     // offline. Recognise those copies through the existing worker protocol.
     // A visited-page cache with missing files must never trigger a book download.
@@ -201,8 +320,15 @@ async function remember() {
         const cache = await caches.open(name);
         const present = new Set((await cache.keys()).map(request => request.url));
         if (runningRelease.files.every(file => present.has(new URL(file.path, base).href))) {
-          const result = await rpc('PREPARE', { release: runningRelease, save: true });
-          ++refreshGeneration; snapshot = result; render();
+          // Overlapping startup refreshes can leave the UI snapshot empty. Ask
+          // the installed worker before promoting an old complete cache; never
+          // overwrite an update that is already saved, pending or resumable.
+          const current=await rpc('STATUS');
+          if(!current.saved&&!current.offlineReady&&!current.busy&&!current.partial&&!current.pending&&
+              !current.download?.wanted&&(!current.active||current.active===running)){
+            const result = await rpc('PREPARE', { release: runningRelease, save: true, recogniseOnly: true });
+            ++refreshGeneration; snapshot = result; render();
+          }
         }
       }
     }
@@ -213,61 +339,212 @@ async function remember() {
   }).finally(() => { remembering = null; });
   return remembering;
 }
-async function download(save) {
-  const release = save ? runningRelease : latest;
-  if (!release || downloading) return;
-  await remembering;
-  if (save && snapshot.offlineReady) return;
-  if (!worker || removed || unavailable) await connect();
-  downloading = true; mode = save ? 'offline' : 'update'; error();
-  $('download-progress').hidden = false; $('asset-progress').value = 0; $('asset-progress').max = release.bytes;
-  $('progress-text').textContent = `0 of ${bytes(release.bytes)} verified`;
-  render();
-  let prepared = false;
+// An already-installed worker can remain active until its last page closes.
+// New pages keep the same durable request in that worker's existing metadata
+// cache; the new worker can recover it when it activates naturally.
+let legacyWrites=Promise.resolve();
+async function legacyRequest(){
+  const cache=await caches.open(`gpu-lab:${base.href}:status-v1`);
+  const response=await cache.match(new URL('__download_request_v1__',base));
+  if(!response)return null;
+  try{const job=await response.json();return job&&typeof job.wanted==='boolean'&&['offline','update'].includes(job.mode)&&/^[a-f0-9]{64}$/.test(job.release)&&typeof job.id==='string'&&job.id.startsWith('gpu-lab-')?job:null;}catch{return null;}
+}
+function legacyChange(id,patch){
+  const work=legacyWrites.then(async()=>{
+    const cache=await caches.open(`gpu-lab:${base.href}:status-v1`),key=new URL('__download_request_v1__',base),current=await legacyRequest();
+    if(id&&current?.id!==id)return null;
+    const fields=typeof patch==='function'?patch(current):patch;
+    if(!fields)return current;
+    const next={...current,...fields};await cache.put(key,new Response(JSON.stringify(next)));return next;
+  });
+  legacyWrites=work.catch(()=>{});return work;
+}
+async function legacyStart(release,mode,id){
+  if(id){const job=await legacyRequest();if(!job?.wanted||job.id!==id)throw new Error('This download was cancelled or replaced.');return job;}
+  const cache=await caches.open(`gpu-lab:${base.href}:release-${release.id}`);
+  await cache.put(new URL('__release_manifest__',base),new Response(JSON.stringify(release)));
+  return legacyChange(null,{id:'gpu-lab-'+crypto.randomUUID(),release:release.id,mode,save:true,wanted:true,
+    state:'foreground',started:Date.now(),bytes:0,cachedBytes:0,total:release.bytes,error:null});
+}
+async function legacyStop(id){
+  try{await legacyChange(id,job=>job&&job.state!=='ready'?{wanted:false,state:'paused',error:null}:null);}
+  catch(failure){
+    const job=await legacyRequest();
+    if(!id||job?.id===id)await (await caches.open(`gpu-lab:${base.href}:status-v1`)).delete(new URL('__download_request_v1__',base));
+    else throw failure;
+  }
+}
+async function legacyInfo(status){
+  let job=await legacyRequest();
+  if(!job)return {downloadVersion:0,download:null};
+  const response=await (await caches.open(`gpu-lab:${base.href}:release-${job.release}`)).match(new URL('__release_manifest__',base));
+  const release=response?(await readReleaseMetadata(response,{immutable:true})).release:null;
+  if(job.wanted&&((status.pending===job.release&&status.pendingReady)||(status.active===job.release&&status.offlineReady)))
+    job=await legacyChange(job.id,{wanted:false,state:'ready',bytes:job.total,error:null});
+  return {downloadVersion:0,downloadRelease:release,download:{...job,busy:Boolean(job.wanted&&status.busy),
+    state:job.wanted?(status.busy?'foreground':'paused'):job.state,stage:job.wanted&&status.busy?'unknown':'verified'}};
+}
+
+function showProgress(value) {
+  const stage=value.stage||'verified';
+  if(stage==='unknown'){$('asset-progress').removeAttribute('value');$('download-progress-label').textContent='Download in progress';$('progress-text').textContent='Waiting for download status. Completed files are kept.';return;}
+  $('asset-progress').max=value.total;$('asset-progress').value=value.bytes;
+  $('download-progress-label').textContent=stage==='downloaded'?'Downloading files':stage==='checking'?'Checking saved files':'Checking files';
+  $('progress-text').textContent=`${progressSize(value.bytes)} of ${progressSize(value.total)} ${stage==='downloaded'?'downloaded':'checked'}`;
+}
+async function watchBackground(id) {
+  if(!registration.backgroundFetch)return;
+  const transfer=await registration.backgroundFetch.get(id);
+  if(!transfer)return;
+  if(backgroundDownload?.id===id)return;
+  if(backgroundDownload)backgroundDownload.removeEventListener('progress',backgroundProgress);
+  backgroundDownload=transfer;
+  backgroundProgress=()=>{
+    if(snapshot.download?.id!==id)return;
+    if(transfer.result){refresh();return;}
+    const job=snapshot.download;
+    snapshot.download={...job,state:'background',busy:true,stage:'downloaded',bytes:Math.min(job.total,job.cachedBytes+transfer.downloaded)};
+    render();
+  };
+  transfer.addEventListener('progress',backgroundProgress);backgroundProgress();
+}
+async function resumeDownloads() {
+  if(resumeWork)return resumeWork;
+  if(window!==window.top||!connected||removed||restarting||downloading||!navigator.onLine||document.visibilityState!=='visible')return;
+  resumeWork=(async()=>{
+    await refresh();
+    const job=snapshot.download;
+    if(!job?.wanted)return;
+    if(registration.backgroundFetch)await watchBackground(job.id);
+    if(job.busy){
+      if(job.state==='planning'){
+        clearTimeout(resumeTimer);
+        resumeTimer=setTimeout(resumeDownloads,Math.max(300,30000-(Date.now()-job.started)+300));
+      }
+      return;
+    }
+    if(snapshot.downloadRelease)await download(job.mode==='offline',{release:snapshot.downloadRelease,id:job.id});
+  })().catch(failure=>error(failure.message)).finally(()=>{resumeWork=null;});
+  return resumeWork;
+}
+function download(save,resume){
+  // Automatic resume and a button press can meet while metadata or retention
+  // is pending. They must join one request rather than start competing jobs.
+  if(downloadWork)return downloadWork;
+  downloadCancelled=false;localDownloadId=undefined;mode=save?'offline':'update';error();
+  downloadWork=performDownload(save,resume).finally(()=>{downloadWork=null;render();if(!downloadCancelled&&completedUpdateNeedsRestart(snapshot))refresh();});
+  render();return downloadWork;
+}
+async function performDownload(save, resume) {
+  const release=resume?.release||(save?runningRelease:latest);
+  if(!release||downloading)return;
+  if(connecting)await connecting;
+  if(!connected)await connect();
+  await runningMetadata;
+  await remember();
+  if(downloadCancelled)return;
+  if(save&&currentCourseDownloaded()&&!resume)return;
+  if(!worker||removed||unavailable)await connect();
+  downloading=true;error();render();
+  showProgress({bytes:0,total:release.bytes});
+  let handled=false,downloadId=resume?.id;
+  const request={release,save:true,requestDownload:true,mode,downloadId};
   try {
-    // Both actions prepare a complete offline copy. Keep save=true compatible
-    // with already-installed workers as well as fresh installations.
-    const result = await rpc('PREPARE', { release, save: true }, p => {
-      $('asset-progress').max = p.total; $('asset-progress').value = p.bytes;
-      $('progress-text').textContent = `${bytes(p.bytes)} of ${bytes(p.total)} verified`;
-    });
-    // PREPARE already returns a fully verified status. Do not hold readiness
-    // behind another full-book scan, or let an older STATUS overwrite it.
-    ++refreshGeneration;
-    snapshot = result; unavailable = false;
-    runningRelease ||= snapshot.runningRelease;
-    prepared = true; error();
-  } catch (failure) { error(failure.message); }
-  finally { downloading = false; $('download-progress').hidden = true; if (!prepared) await refresh(); render(); }
+    if(snapshot.downloadVersion!==1){const job=await legacyStart(release,mode,downloadId);downloadId=job.id;localDownloadId=downloadId;}
+    if(downloadCancelled){if(snapshot.downloadVersion!==1)await legacyStop(downloadId);handled=true;return;}
+    if(snapshot.downloadVersion===1&&registration.backgroundFetch){
+      const plan=await rpc('DOWNLOAD_PLAN',request,showProgress);
+      if(plan.ready){localDownloadId=plan.status.download?.id;++refreshGeneration;snapshot=plan.status;unavailable=false;handled=true;return;}
+      downloadId=plan.backgroundId;localDownloadId=downloadId;
+      if(downloadCancelled){await rpc('CANCEL',{id:downloadId});handled=true;return;}
+      let native;
+      try {
+        native=await registration.backgroundFetch.get(downloadId);
+        if(!native&&!plan.existing)native=await registration.backgroundFetch.fetch(downloadId,plan.requests,{
+          title:'CUDA C++ Lab course update',downloadTotal:plan.downloadTotal,
+          icons:[{src:new URL('assets/icon-192.png',base).href,sizes:'192x192',type:'image/png'}],
+        });
+      } catch(failure) {
+        // Background permission or storage may be unavailable even when the API
+        // exists. Preserve the same request and use the resumable page path.
+        if(failure.name==='AbortError'){await rpc('CANCEL',{id:downloadId});throw failure;}
+      }
+      if(native||plan.existing){
+        if(native){
+          try{await rpc('BACKGROUND_STARTED',{id:downloadId});}catch{/* STATUS recovers a started browser job after a worker restart. */}
+          await refresh();
+          if(snapshot.download?.id!==downloadId||(!snapshot.download.wanted&&snapshot.download.state!=='ready')){await native.abort();handled=true;return;}
+          await watchBackground(downloadId);
+        } else await refresh();
+        handled=true;return;
+      }
+    }
+    const result=await rpc('PREPARE',{...request,downloadId},showProgress);
+    if(!result.downloadVersion){await legacyChange(downloadId,{wanted:false,state:'ready',bytes:release.bytes,error:null});snapshot={...result,...await legacyInfo(result)};}
+    else snapshot=result;
+    localDownloadId||=snapshot.download?.id;
+    ++refreshGeneration;unavailable=false;runningRelease||=snapshot.runningRelease;
+    handled=true;error();
+  } catch(failure) {
+    // The Cancel handler owns its status refresh. Repeating full-course hash
+    // scans here keeps the request lock alive after transfer has already stopped.
+    if(downloadCancelled)return;
+    if(snapshot.downloadVersion!==1&&downloadId)await legacyChange(downloadId,job=>job?.wanted?{state:'paused',wanted:!downloadCancelled&&!/match the release|could not be verified/.test(failure.message),error:downloadCancelled?null:failure.message}:null).catch(()=>{});
+    await refresh();
+    if(!downloadCancelled&&!(snapshot.download?.wanted===false&&/abort/i.test(failure.message)))error(failure.message,'download-start');
+  } finally {
+    downloading=false;
+    if(!handled&&!downloadCancelled)await refresh();
+    render();
+  }
 }
 $('running-version').append('Running ', document.querySelector('.build-info').cloneNode(true), ` · Build ${running.slice(0, 12)}`);
-function openStatus(section, opener) {
-  returnFocus = opener;
-  const heading = $(section);
-  dialog.querySelector('.status-heading').after(heading.closest('section'));
+function openStatus(reviewUpdate = false) {
   dialog.showModal();
-  dialog.scrollTop = 0;
-  heading.focus({ preventScroll: true });
+  if (reviewUpdate) {
+    $('app-status-details').open = true;
+    dialog.scrollTop = 0;
+    $('course-status').focus({ preventScroll: true });
+  }
   scheduleUpdateNotice();
   check();
   if (!worker || removed) connect(); else refresh();
 }
-offlineButton.addEventListener('click', () => {
-  const pendingOffline = !snapshot.offlineReady && snapshot.pending !== running && snapshot.pendingReady;
-  openStatus(pendingOffline ? 'version-title' : 'offline-title', offlineButton);
-});
-updateButton.addEventListener('click', () => openStatus('version-title', updateButton));
-$('review-update').addEventListener('click', () => openStatus('version-title', updateButton));
+offlineButton.addEventListener('click', () => openStatus());
+$('review-update').addEventListener('click', () => openStatus(true));
 $('dismiss-update').addEventListener('click', hideToast);
 $('app-status-close').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
-  (returnFocus && !returnFocus.hidden ? returnFocus : offlineButton).focus({ preventScroll: true });
+  offlineButton.focus({ preventScroll: true });
   scheduleUpdateNotice();
 });
-$('check-update').addEventListener('click', () => { check(true); refresh(); });
-$('download-update').addEventListener('click', () => download(false));
-$('save-offline').addEventListener('click', () => download(true));
-$('cancel-download').addEventListener('click', () => rpc('CANCEL').catch(f => error(f.message)));
+const recheck=()=>{check(true);refresh();};
+$('check-update').addEventListener('click',recheck);
+$('retry-update').addEventListener('click',async()=>{
+  const button=$('retry-update'),hadFocus=document.activeElement===button;
+  retryingCheck=true;
+  try{await Promise.all([check(true),refresh()]);}
+  finally{
+    retryingCheck=false;render();
+    // Disabling a focused button can move focus to body while the request runs.
+    // Restore it only if the learner has not moved to another dialog control.
+    if(hadFocus&&dialog.open&&(document.activeElement===document.body||document.activeElement===button))
+      (button.hidden?$('course-status'):button).focus({preventScroll:true});
+  }
+});
+$('download-update').addEventListener('click', () => {
+  // Protect an explicitly saved course from automatic browser eviction where
+  // supported. Storage permission does not interrupt or replace byte verification.
+  try{navigator.storage?.persist?.().catch(()=>{});}catch{/* Saving still works without persistent-storage permission. */}
+  download(!(latest&&latest.id!==running));
+});
+$('cancel-download').addEventListener('click', async () => {
+  downloadCancelled=true;cancelling=true;clearTimeout(resumeTimer);const id=downloading?localDownloadId:snapshot.download?.id;
+  render();
+  try{try{if(snapshot.downloadVersion!==1)await legacyStop(id);}finally{await rpc('CANCEL',{id:downloading?undefined:id});}await refresh();}
+  catch(failure){error(failure.message);}
+  finally{cancelling=false;render();}
+});
 $('later-update').addEventListener('click', () => dialog.close());
 $('restart-update').addEventListener('click', async () => {
   error(); restarting = true; $('restart-update').disabled = true;
@@ -278,25 +555,41 @@ $('restart-update').addEventListener('click', async () => {
 $('remove-offline').addEventListener('click', () => { $('remove-confirmation').hidden = false; $('cancel-remove').focus(); });
 $('cancel-remove').addEventListener('click', () => { $('remove-confirmation').hidden = true; $('remove-offline').focus(); });
 $('confirm-remove').addEventListener('click', async () => {
-  try { await remembering; await rpc('REMOVE'); snapshot = {}; removed = true; $('remove-confirmation').hidden = true; error('Downloaded files removed. Your experiment work and preferences have been kept.'); render(); $('save-offline').focus(); }
+  try { await remembering; await rpc('REMOVE'); snapshot = {}; removed = true; $('remove-confirmation').hidden = true; error('Downloaded files removed. Your experiment work and preferences have been kept.'); render(); $('download-update').focus(); }
   catch (failure) { error(failure.message); }
 });
 navigator.serviceWorker?.addEventListener('message', ({ data }) => {
   if (data?.type === 'STATUS_CHANGED') refresh();
+  if (data?.type === 'DOWNLOAD_PROGRESS'&&snapshot.download?.id===data.id){snapshot.download={...snapshot.download,bytes:data.progress.bytes,stage:data.progress.stage,state:snapshot.download.state==='background'?'verifying':snapshot.download.state};render();}
+  if (data?.type === 'OPEN_APP_STATUS'){if(!dialog.open)dialog.showModal();refresh();}
   if (data?.type === 'OFFLINE_REMOVED') { snapshot = {}; removed = true; render(); }
 });
-addEventListener('online', () => { lastCheck = 0; check(); refresh(); });
+addEventListener('online', () => { lastCheck = 0; check();resumeDownloads(); });
 addEventListener('offline', () => { checkingAbort?.abort('offline'); latest=null; version = 'Cannot check for updates'; render(); });
-addEventListener('focus', () => { check(); refresh(); });
-for (const event of ['focus', 'focusout', 'pointerdown', 'keydown', 'scroll']) {
+addEventListener('focus', () => { check();refresh();resumeDownloads(); });
+for (const event of ['focus', 'blur', 'focusin', 'focusout', 'pointerdown', 'keydown', 'scroll', 'gpu-lab:lesson-changed']) {
   addEventListener(event, scheduleUpdateNotice, { capture: true, passive: true });
 }
+// Managed-runner state and its panel can change without a pointer/key event,
+// including runs inside the embedded editor. Reconsider the notice once idle.
+const noticeHeader = offlineButton.closest('header');
+if (noticeHeader) new MutationObserver(scheduleUpdateNotice).observe(noticeHeader, {
+  subtree: true, attributes: true, attributeFilter: ['data-runner-availability', 'aria-expanded']
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { check(); refresh(); }
+  if (document.visibilityState === 'visible') { check();refresh();resumeDownloads(); }
   else { checkingAbort?.abort('hidden'); }
+  scheduleUpdateNotice();
 });
 setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) check(); }, 60000);
 addEventListener('load', remember, { once: true });
 render(); check(); connect();
 // Running metadata is immutable and small; it is not a course download.
-metadata(new URL(`releases/${running}/release.json`, base), AbortSignal.timeout(8000),{immutable:true}).then(({release:r}) => { if (r.id === running) { runningRelease = r; render(); remember(); } }).catch(() => {});
+runningMetadata=metadata(new URL(`releases/${running}/release.json`, base), AbortSignal.timeout(8000),{immutable:true}).then(({release:r}) => { if (r.id === running) { runningRelease = r; render(); remember(); } }).catch(() => {});
+
+const downloadLink=new URL(location.href);
+if(downloadLink.searchParams.get('download')==='1'){
+  dialog.showModal();downloadLink.searchParams.delete('download');history.replaceState(history.state,'',downloadLink);
+}
+
+mountHeaderControls();

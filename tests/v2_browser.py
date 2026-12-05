@@ -13,9 +13,9 @@ def check_v2(browser, url):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(url)
-        expect(page).to_have_title('GPU Lab')
+        expect(page).to_have_title('CUDA C++ Lab')
         expect(page.locator('h1')).to_have_text('Learn the GPU through CUDA C++')
-        brand = page.get_by_role('link', name='GPU Lab home', exact=True)
+        brand = page.get_by_role('link', name='CUDA C++ Lab home', exact=True)
         expect(brand).to_have_attribute('href', './')
         expect(brand).to_contain_text('CUDA C++')
         expect(brand.locator('img')).to_have_attribute('alt', '')
@@ -23,7 +23,7 @@ def check_v2(browser, url):
         assert brand.bounding_box()['height'] >= 44
         expect(page.locator('html')).to_have_attribute('data-theme', theme)
         expect(page.locator('.topbar').get_by_role('link', name='Contents', exact=True)).to_have_count(0)
-        expect(page.get_by_role('link', name='GPU Lab V1', exact=True)).to_have_count(0)
+        expect(page.get_by_role('link', name='CUDA C++ Lab V1', exact=True)).to_have_count(0)
         routes = page.locator('.v2-list li[data-course-kind="core"] a').evaluate_all('links => links.map(link => link.href)')
         assert len(routes) == 21
         expect(page.get_by_role('link', name='Start with your first kernel')).to_have_attribute('href', './v2/first-kernel.html')
@@ -34,16 +34,18 @@ def check_v2(browser, url):
                  + ['part-parallel-patterns'] * 6)
         for route, mode, part in zip(routes, modes, parts):
             page.goto(route)
-            expect(page).to_have_title(page.locator('h1').inner_text() + ' · GPU Lab')
+            expect(page).to_have_title(page.locator('h1').inner_text() + ' · CUDA C++ Lab')
             expect(page.locator('.topbar a[href$="v1.html"]')).to_have_count(0)
-            expect(page.get_by_role('link', name='GPU Lab home', exact=True)).to_have_attribute('href', '../')
+            expect(page.get_by_role('link', name='CUDA C++ Lab home', exact=True)).to_have_attribute('href', '../')
             breadcrumb = page.get_by_role('navigation', name='Breadcrumb')
             expect(breadcrumb.locator('.v2-course-overview')).to_have_attribute('href', '../')
-            expect(breadcrumb.locator('a').last).to_have_attribute('href', '../#' + part)
+            expect(breadcrumb.locator(':scope > ol > li > a')).to_have_attribute('href', '../#' + part)
             expect(breadcrumb.locator(':scope > ol > li > [aria-current="page"]')).to_have_text(page.locator('h1').inner_text())
             expect(page.locator('.topbar').get_by_role('link', name='Contents', exact=True)).to_have_count(0)
             expect(page.locator('.v2-hardware')).to_be_visible()
             expect(page.locator('.v2-diagram')).to_have_count(1)
+            if mode == 'scheduling':
+                expect(page.locator('.v2-starter-model')).to_have_attribute('open', '')
             expect(page.locator('.v2-hw-device > [data-hardware="memory"]')).to_have_count(1)
             expect(page.locator('.v2-hw-chip [data-hardware="memory"]')).to_have_count(0)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), route
@@ -66,20 +68,20 @@ def check_v2(browser, url):
 
             expect(workbench.get_by_text('Software licences', exact=True)).to_be_hidden()
             expect(page.get_by_role('link', name='Software licences', exact=True)).to_have_count(1)
-        page.get_by_role('link', name='GPU Lab home', exact=True).press('Enter')
+        page.get_by_role('link', name='CUDA C++ Lab home', exact=True).press('Enter')
         expect(page).to_have_url(url)
         expect(page.locator('h1')).to_have_text('Learn the GPU through CUDA C++')
         for index in [0, 4, 15]:
             page.goto(routes[index])
             part = parts[index]
-            page.get_by_role('navigation', name='Breadcrumb').locator('a').last.press('Enter')
+            page.get_by_role('navigation', name='Breadcrumb').locator(':scope > ol > li > a').press('Enter')
             expect(page).to_have_url(url + '#' + part)
             expect(page.locator('#' + part)).to_be_in_viewport()
 
         for route in routes[1:]:
             page.goto(route)
             model = page.locator('.v2-starter-model > summary')
-            if model.count():
+            if model.count() and not model.evaluate('e=>e.parentElement.open'):
                 model.click()
             activity = page.locator('.v2-experiment')
             run = activity.get_by_role('button', name='Run model')
@@ -103,7 +105,8 @@ def check_v2(browser, url):
             expect(page.get_by_text('Compare your explanation')).to_be_visible()
 
         page.goto(url + 'v2/reduction.html')
-        page.locator('.v2-starter-model > summary').click()
+        model=page.locator('.v2-starter-model > summary')
+        if not model.evaluate('e=>e.parentElement.open'):model.click()
         expect(page.locator('.v2-diagram')).to_contain_text('All threads arrive before any partner read.')
         choice = page.locator('#v2-choice')
         choice.select_option('0')
@@ -127,9 +130,10 @@ def check_v2(browser, url):
     page = context.new_page()
     page.goto(url + 'v2/')
     expect(page.locator('h1')).to_have_text('Learn the GPU through CUDA C++')
-    expect(page.get_by_role('link', name='GPU Lab V1', exact=True)).to_have_count(0)
+    expect(page.get_by_role('link', name='CUDA C++ Lab V1', exact=True)).to_have_count(0)
     page.goto(url + 'v2/reduction.html')
-    page.locator('.v2-starter-model > summary').click()
+    model=page.locator('.v2-starter-model > summary')
+    if not model.evaluate('e=>e.parentElement.open'):model.click()
     expect(page.locator('#v2-source')).to_be_visible()
     expect(page.get_by_role('button', name='Run model')).to_be_disabled()
     expect(page.locator('#v2-result')).to_be_hidden()

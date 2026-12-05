@@ -2,9 +2,17 @@
 // Per-tab restart snapshots; no localStorage.clear and no replay of user actions.
 const hooks = new Map();
 let composing = false, lock = null, unlockTimer;
-const snapshotKey = () => 'gpu-lab:restart:' + location.pathname + location.search;
+let readingRoute;
+export function setReadingRoute(url=location.href) { readingRoute=url; }
+const snapshotKey = () => {
+  const url=new URL(readingRoute??location.href);
+  url.searchParams.delete('gpu-release');
+  if(url.searchParams.get('download')==='1')url.searchParams.delete('download');
+  return 'gpu-lab:restart:' + url.pathname + url.search;
+};
 // Read the incoming route before a page migrates its URL; saves still use the live route.
-const incomingSnapshotKey = snapshotKey();
+let incomingSnapshotKey = snapshotKey();
+export function replaceReadingContext() { hooks.clear(); setReadingRoute(); incomingSnapshotKey=snapshotKey(); }
 export function registerExperiment(name, save, restore) { hooks.set(name, { save, restore }); }
 const controls = () => [...document.querySelectorAll('main input:not([data-lesson-completion]),main select,main textarea')];
 function formState() { return controls().map(el => ({ id: el.id, name: el.name, value: el.value, checked: el.checked })); }
@@ -26,16 +34,16 @@ function releaseLock() {
 }
 // Navigation disclosures are ephemeral and must not shift saved lesson panels.
 const readingDetails = () => [...document.querySelectorAll('main details')].filter(el => !el.closest('[data-transient-navigation]'));
-function snapshot() {
+function snapshot(kind='restart') {
   const key = snapshotKey();
   const required = document.querySelector('[data-book-experiment]') ? [...document.querySelectorAll('[data-book-experiment]')].map(el=>el.dataset.bookExperiment) : document.querySelector('.hello-section') ? ['hello-0','hello-1','hello-2','hello-3','hello-4','hello-launch','hello-bounds','hello-transfer'] : document.getElementById('sm-recording') ? ['sm-recording'] : document.getElementById('sm-explorer') ? ['sm-hardware'] : document.getElementById('kernel-editor') ? ['kernel'] : document.getElementById('tensor-diagram') ? ['memory','tensor-layout'] : document.body.dataset.lesson ? ['lesson'] : document.getElementById('gpu-map') ? ['gpu-map'] : document.getElementById('work-map') ? ['overview'] : [];
   if(document.getElementById('sm-explorer'))required.push('sm-hardware');
   if (required.some(name => !hooks.has(name))) throw new Error('An experiment has not finished loading. Wait or reload that window before restarting.');
-  if (composing || document.readyState !== 'complete' || document.querySelector('main [aria-busy="true"],main [contenteditable="true"]')) throw new Error('Finish the current input or operation in each GPU Lab window, then try again.');
-  const guard = { reason: '' }; dispatchEvent(new CustomEvent('gpu-lab:before-restart', { detail: guard }));
+  if (composing || document.readyState !== 'complete' || document.querySelector('main [aria-busy="true"],main [contenteditable="true"]')) throw new Error('Finish the current input or operation in each CUDA C++ Lab window, then try again.');
+  const guard = { reason: '', kind }; dispatchEvent(new CustomEvent('gpu-lab:before-restart', { detail: guard }));
   if (guard.reason) throw new Error(guard.reason);
-  const data = { schema: 1, controls: formState(), experiments: Object.fromEntries([...hooks].map(([name, hook]) => [name, hook.save()])),
-    details: readingDetails().map(el => el.open),
+  const data = { schema: 1, kind, controls: formState(), experiments: Object.fromEntries([...hooks].map(([name, hook]) => [name, hook.save()])),
+    detailsVersion: 2, details: readingDetails().map(el => el.open),
     messages: Object.fromEntries([...document.querySelectorAll('main [id]')].filter(el => /(?:feedback|kernel-status|prediction-feedback|challenge-feedback)$/.test(el.id)).map(el => [el.id, el.textContent])),
     focus: document.activeElement?.closest('main') ? document.activeElement.id : null, scroll: [scrollX, scrollY] };
   const encoded = JSON.stringify(data);
@@ -43,6 +51,12 @@ function snapshot() {
   if (sessionStorage.getItem(key) !== encoded) throw new Error('This window could not save its experiment. Allow browser storage and retry.');
 }
 export const saveReadingState=snapshot;
+// Normal navigation/reload can open a newer online lesson. Preserve completed
+// work without automatically reloading, or overwriting a coordinated snapshot.
+addEventListener('pagehide',event=>{
+  if(lock||event.persisted)return;
+  try{snapshot('navigation');}catch{/* Durable editor drafts remain; busy work is never replayed. */}
+});
 // Back/forward cache already preserves the live document and its scroll position.
 addEventListener('pageshow',event=>{if(event.persisted){try{sessionStorage.removeItem(snapshotKey());}catch{/* The live document already retains its state. */}}});
 addEventListener('compositionstart', () => { composing = true; });
@@ -64,13 +78,16 @@ navigator.serviceWorker?.addEventListener('message', ({ data, ports }) => {
     if (!self.frameElement?.hasAttribute('data-kernel-workbench')) location.reload();
   }
 });
-function restore() {
+export function restoreReadingState({navigation=false}={}) {
   const key = incomingSnapshotKey;
   let stored;
   try {
     stored = sessionStorage.getItem(key); if (!stored) return;
     const data = JSON.parse(stored);
     if (data.schema !== 1) throw new Error('Unknown snapshot');
+    // The first lesson gained a kernel-definition reference before the two existing questions.
+    // Old snapshots must not reveal the new answer or shift the learner’s two saved answers.
+    if(location.pathname.endsWith('/v2/first-kernel.html')&&data.detailsVersion!==2)data.details.splice(3,0,false);
     // Retired arithmetic controls do not apply to the fixed worked examples.
     // Old positional disclosures must not reveal newly introduced challenge answers.
     if(location.pathname.endsWith('/hello.html')&&data.experiments['hello-0']?.version!==3)data.details=[];
@@ -101,6 +118,16 @@ function restore() {
       const el = document.getElementById(id); if (el) el.textContent = text;
     }
     requestAnimationFrame(() => {
+      const navigationType=navigation?'navigate':performance.getEntriesByType('navigation')[0]?.type;
+      if(data.kind==='navigation'&&navigationType!=='reload'){
+        // A new link owns its destination; history owns back/forward scroll.
+        // Restore exercise values without jumping to a previous reading place.
+        if(navigationType==='navigate'&&location.hash){
+          let id=location.hash.slice(1);try{id=decodeURIComponent(id);}catch{}
+          document.getElementById(id)?.scrollIntoView({behavior:'instant'});
+        }
+        return;
+      }
       if(data.focus)document.getElementById(data.focus)?.focus({preventScroll:true});
       scrollTo({ left: data.scroll[0], top: data.scroll[1], behavior: 'instant' });
     });
@@ -109,9 +136,9 @@ function restore() {
     if (stored) {
       const notice = document.createElement('p'); notice.className = 'restore-notice'; notice.setAttribute('role', 'alert');
       notice.textContent = 'Some experiment state could not be restored. Your saved inputs remain in this tab’s restart snapshot.';
-      const download = document.createElement('a'); download.textContent = 'Download saved inputs'; download.download = 'gpu-lab-experiment.json'; download.href = URL.createObjectURL(new Blob([stored], { type: 'application/json' })); notice.append(' ', download);
+      const download = document.createElement('a'); download.textContent = 'Download saved inputs'; download.download = 'cuda-cpp-lab-experiment.json'; download.href = URL.createObjectURL(new Blob([stored], { type: 'application/json' })); notice.append(' ', download);
       document.querySelector('main')?.prepend(notice);
     }
   }
 }
-if (document.readyState === 'complete') restore(); else addEventListener('load', restore, { once: true });
+if (document.readyState === 'complete') restoreReadingState(); else addEventListener('load', ()=>restoreReadingState(), { once: true });

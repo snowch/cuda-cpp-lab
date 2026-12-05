@@ -1,10 +1,10 @@
-# GPU Lab V2
+# CUDA C++ Lab V2
 
-The CUDA-first course opens at `/gpu-lab/`. Lesson URLs stay under `/gpu-lab/v2/`.
+The CUDA-first course opens at `/cuda-cpp-lab/`. Lesson URLs stay under `/cuda-cpp-lab/v2/`.
 V2's 21 lessons progress from
 per-thread arithmetic and CPU–GPU copies to warp execution, matrix operations,
 attention, inference and stable token routing. The V1 course overview is at
-`/gpu-lab/v1.html`. V1 remains accessible through the course header. V2 lessons contain their own explanations, hardware context and CUDA references.
+`/cuda-cpp-lab/v1.html`. V1 remains accessible through the course header. V2 lessons contain their own explanations, hardware context and CUDA references.
 
 ## Run the course
 
@@ -12,7 +12,7 @@ attention, inference and stable token routing. The V1 course overview is at
 npm run dev
 ```
 
-Open `http://localhost:5173/gpu-lab/` and start with **Write your first GPU value**.
+Open `http://localhost:5173/cuda-cpp-lab/` and start with **Write your first GPU value**.
 Lesson 1 runs one thread that writes one value. Lessons 2–4 share a complete
 CUDA program that processes an array. Every subsequent lesson opens with an
 editable CUDA program that exercises its concept. The execution models
@@ -34,14 +34,16 @@ References. Each official reference appears once beside its annotation, document
 question and answer comparison. Previous/next lesson cards
 follow the resource rows and stack on phones. Lessons 2–21 use original V2 recordings rather than V1
 recordings with different examples. See `assets/media/v2/README.md` for rebuilds.
-Header navigation uses the brand, V1 link and theme control; the lesson breadcrumb
-provides Contents and the current part. Editor drafts and existing model controls,
+Header navigation uses the linked brand, App status and theme control; the lesson breadcrumb
+provides Course and the current part. Editor drafts and existing model controls,
 results and restoration identifiers are preserved. Native recordings participate
 in the shared paused-state restart restoration.
 
-For the hosted course, open **App status** and choose **Download for offline use**
-or **Update**. Both save the complete course, including the CUDA compiler. After
-an update, choose **Restart to update**; no separate offline download is needed.
+Online visits load the currently published course; an open lesson stays stable.
+Offline visits use the saved copy. In **App status**, **Save offline copy** saves
+the complete course, including the CUDA compiler. The same control becomes
+**Update offline copy** for newer versions or **Repair offline copy** when saved
+files are incomplete. Choose **Restart to update** when offered.
 The displayed package size includes the compiler assets. A restart preserves
 editor drafts, console results, diagnostics and generated PTX. A compile/run in
 progress blocks the restart until it finishes.
@@ -50,7 +52,7 @@ For a separate file that opens without hosting on a tablet, generate an HTML fil
 with the standalone workbench and open it in Chromium.
 
 ```sh
-node scripts/build-v2-preview.mjs GPU-Lab-V2.html GPU-Lab-CUDA-workbench.html
+node scripts/build-v2-preview.mjs CUDA-Cpp-Lab-V2.html CUDA-Cpp-Lab-workbench.html
 ```
 
 The file includes all lessons, their controls, styles, fonts and the offline
