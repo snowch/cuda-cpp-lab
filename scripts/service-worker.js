@@ -467,10 +467,17 @@ self.addEventListener('message', event => {
           validateRelease(data.release);
           const existing=await readDownload(),state=await readState();
           const retaining=!data.requestDownload&&!data.downloadId&&data.save&&data.release.id===data.running;
+          const alreadyRestarted = !data.save&&!data.requestDownload&&!data.downloadId&&
+            state.restartToken&&state.saved&&!state.pending&&state.active===data.release.id&&
+            existing?.mode==='update'&&existing.release===state.active&&existing.state==='ready'&&!existing.wanted;
           // Older pages recognise complete running copies through PREPARE. That
           // best-effort promotion must not replace another update's selection,
           // even if the page checked status before a competing request began.
-          if(retaining&&data.recogniseOnly){
+          if(alreadyRestarted){
+            // An older client can ask to recover a finished download after a
+            // different window has committed it. Never undo that selection.
+            result=await status(data.running,null,progress);
+          }else if(retaining&&data.recogniseOnly){
             const protectedSelection=state.pending||state.partial||(state.active&&state.active!==data.release.id)||
               existing?.wanted||(existing&&existing.state!=='ready');
             // Recognition is verification-only. A cache eviction between the

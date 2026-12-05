@@ -27,6 +27,14 @@ def online_cases(browser,url,saved):
     Handler.revision='one';Handler.requests=[];Handler.pause=None
     with browser.new_context(viewport={'width':390,'height':1000},color_scheme='dark') as context:
         context.add_init_script("Object.defineProperty(ServiceWorkerRegistration.prototype,'backgroundFetch',{get:()=>undefined})")
+        context.add_init_script("""{
+            const post=ServiceWorker.prototype.postMessage;
+            window.recoveryRequests=0;
+            ServiceWorker.prototype.postMessage=function(data,...args){
+                if(data.type==='PREPARE'&&data.save===false)window.recoveryRequests++;
+                return post.call(this,data,...args);
+            };
+        }""")
         old=open_page(context,url);one=version(old,'one')
         if saved:
             old.locator('#download-update').click()
@@ -106,6 +114,27 @@ def online_cases(browser,url,saved):
             old.reload();version(old,'two')
             expect(old.frame_locator('iframe').locator('#frame-draft')).to_have_value('keep editor state')
             assert rpc(old,'STATUS')['active']==prepared,'Reading online must not downgrade the saved offline version'
+            old.locator('#app-status-open').click();manual_check(old)
+            expect(old.locator('#version-status')).to_have_text('Up to date online. The offline copy is a different version.')
+            expect(old.locator('#app-status-open')).to_have_attribute('data-offline-badge','ready')
+            until(lambda:not rpc(old,'STATUS')['busy'])
+            stable=rpc(old,'STATUS');assert stable['active']==prepared and stable['offlineReady'] and not stable.get('pending') and not stable.get('partial')
+            assert old.evaluate('window.recoveryRequests')==0,'A committed update does not need restart recovery on an ordinary online visit'
+            # Reproduce the actual stale legacy PREPARE request independently
+            # of the client guard. The worker must retain its committed copy.
+            release=json.loads((Handler.roots['three']/'release.json').read_text())
+            retained=rpc(old,'PREPARE',release=release,save=False,running=two)
+            assert retained['active']==prepared and retained['offlineReady'] and retained['restartToken'] and not retained.get('pending')
+            state=rpc(old,'STATUS');assert state['active']==prepared and not state.get('pending') and not state.get('partial')
+            assert payload_requests()==before_check,'A committed selected copy remains usable with no implicit payload download'
+            # The learner can still explicitly choose the current publication
+            # as a replacement offline copy, with the usual restart guard.
+            old.get_by_role('button',name='Update offline copy',exact=True).click()
+            expect(old.get_by_role('button',name='Restart to update',exact=True)).to_be_visible(timeout=30000)
+            state=rpc(old,'STATUS');assert state['active']==prepared and state['pending']==two and state['pendingReady']
+            old.get_by_role('button',name='Restart to update',exact=True).click()
+            version(old,'two');version(fresh,'two')
+            until(lambda:(s:=rpc(old,'STATUS'))['active']==two and s['offlineReady'] and not s.get('pending'))
         print(f'PASS online latest without full download; open parent/editor stable; reload restores edits; saved offline copy={saved}',flush=True)
 
 def installed_worker(browser,url):

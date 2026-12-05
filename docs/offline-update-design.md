@@ -233,6 +233,11 @@ origin. CUDA C++ Lab uses these selection fields:
 | `visited` | Recently retained online release, which may be incomplete |
 | `restartToken` | Binds selection to the exact restart navigation record |
 
+The committed restart token also prevents a stale client from re-preparing the
+already-selected complete update on an ordinary visit to a different publication.
+Work with earlier installed workers that lost selection metadata remains
+recoverable while no committed restart token exists.
+
 A separate persisted download request records its unique ID, release, initiating
 running version, mode, consent (`wanted`), stage, progress and error. This lets a
 reopened page recover the same request without starting competing jobs.

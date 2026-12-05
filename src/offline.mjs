@@ -253,8 +253,10 @@ async function refresh() {
 function completedUpdateNeedsRestart(state) {
   // Older installed workers can select a completed update before this pinned
   // page restarts. A finished, consented request identifies that exact release.
+  // A durable restart token means that selection has already been committed;
+  // visiting an older online publication must not prepare it again.
   const job=state.download;
-  return window===window.top&&!removed&&!restarting&&state.offlineReady&&
+  return window===window.top&&!removed&&!restarting&&state.offlineReady&&!state.restartToken&&
     state.active!==running&&!state.pending&&job?.state==='ready'&&job.mode==='update'&&
     !job.wanted&&state.downloadRelease?.id===state.active&&
     (job.running===running||(localDownloadId&&job.id===localDownloadId)||latest?.id===state.active);
