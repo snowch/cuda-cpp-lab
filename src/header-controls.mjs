@@ -34,9 +34,9 @@ const icon = (name) =>
 const badgeGlyph = {
   saved: icon("check"),
   ready: icon("check"),
-  busy: '<svg viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10.5 6A4.5 4.5 0 1 1 6 1.5"/></svg>',
-  neutral: '<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2.4"/></svg>',
-  unavailable: '<svg viewBox="0 0 12 12"><path d="M5 1h2v6H5z"/><circle cx="6" cy="9.5" r="1.1"/></svg>',
+  busy: '<svg viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 1a5 5 0 1 1-5 5"/></svg>',
+  neutral: '<svg viewBox="0 0 12 12"><path d="M3 6h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  unavailable: '<svg viewBox="0 0 12 12"><path d="M6 2v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="6" cy="10" r="1"/></svg>',
   paused: '<svg viewBox="0 0 12 12"><path d="M2.5 2h2.5v8H2.5zm4.5 0h2.5v8H7z"/></svg>',
   update: '<svg viewBox="0 0 12 12"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M6 10V2M2.5 5.5 6 2l3.5 3.5"/></svg>',
 };
@@ -144,7 +144,7 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
       });
     }
   };
-  function decorate(control, action, symbol, state = "none", description = "") {
+  function decorate(control, action, symbol, state = "none", description = "", update = false) {
     if (!control) return;
     for (const node of [...control.childNodes]) {
       if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
@@ -156,7 +156,7 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
     }
     control.classList.add("lab-header-control");
     control.dataset.headerAction = action;
-    const visualKey = symbol + ":" + state;
+    const visualKey = symbol + ":" + state + ":" + update;
     let visual = control.querySelector(":scope > .lab-header-visual");
     if (!visual || visual.dataset.key !== visualKey) {
       visual?.remove();
@@ -164,13 +164,8 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
       visual.className = "lab-header-visual";
       visual.setAttribute("aria-hidden", "true");
       visual.dataset.key = visualKey;
-      visual.innerHTML =
-        icon(symbol) +
-        (state === "saved"
-          ? `<span class="lab-header-badge" data-badge="saved">${icon("check")}</span>`
-          : state === "update"
-            ? '<span class="lab-header-badge" data-badge="update"></span>'
-            : "");
+      visual.innerHTML = icon(symbol) + badge(state) +
+        (update ? '<span class="lab-header-update" aria-hidden="true"></span>' : "");
       control.append(visual);
     }
     let caption = control.querySelector(":scope > .lab-header-label");
@@ -191,7 +186,8 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
         ? `Switch to ${resolved() === "dark" ? "light" : "dark"} theme`
         : statusOnly
           ? "App status"
-          : "App status and offline access";
+          : "App status and offline access" +
+            (control.dataset.offlineAvailability ? ": " + control.dataset.offlineAvailability : "");
     set(control, "aria-label", label);
     set(control, "title", description ? label + ": " + description : label);
   }
@@ -233,7 +229,7 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
     );
     if (!statusOnly && document.getElementById("app-status-summary"))
       set(offline, "aria-describedby", "app-status-summary offline-status");
-    const state = offline?.dataset.offlineState || "none";
+    const state = offline?.dataset.offlineBadge || (statusOnly ? "none" : "neutral");
     const description = statusOnly
       ? ""
       : ["app-status-summary", "offline-status"]
@@ -252,6 +248,7 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
       statusOnly ? "info" : "cloud_download",
       state,
       description,
+      !statusOnly && offline?.dataset.updateAvailable === "true",
     );
   }
   const observer = new MutationObserver(schedule);
@@ -261,7 +258,7 @@ export function mountHeaderControls({ statusOnly = false } = {}) {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["data-offline-state", "data-runner-availability", "aria-label", "title"],
+      attributeFilter: ["data-offline-state", "data-offline-badge", "data-offline-availability", "data-update-available", "data-runner-availability", "aria-label", "title"],
     });
   observer.observe(root, {
     attributes: true,

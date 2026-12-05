@@ -195,6 +195,10 @@ button:focus-visible,a:focus-visible { outline-offset:4px; }
  .topbar .github-star { min-width:44px; justify-content:center; }
 }
 
+@media(max-width:340px) {
+  .topbar .v2-brand { gap:8px; }
+  .topbar .v2-brand-copy > span:first-child { font-size:18px; }
+}
 /* A verified complete course has a quiet visual confirmation beside its text. */
 .course-state { display:flex; align-items:flex-start; gap:10px; }
 #course-ready-icon { width:20px; height:20px; margin-top:2px; flex:none; fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round; }
@@ -278,31 +282,42 @@ header:has(.lab-header-control) :is(nav, .top-actions, .global-nav, .header-acti
 }
 .lab-header-badge {
   position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  right: -6px;
-  bottom: -5px;
-  width: 13px;
-  height: 13px;
-  color: inherit;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  right: -5px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  border: 2px solid var(--panel);
   border-radius: 50%;
-  background: Canvas;
+  background: #52616b;
+  color: #fff;
 }
 .lab-header-badge > svg {
   display: block;
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
   fill: currentColor;
 }
-.lab-header-badge[data-badge="update"] {
+.lab-header-badge[data-badge="ready"], .lab-header-badge[data-badge="saved"] { background: #176b5b; }
+.lab-header-badge[data-badge="busy"] { background: #175cd3; }
+.lab-header-badge[data-badge="unavailable"] { background: #b42318; }
+.lab-header-badge[data-badge="paused"] { background: #946200; }
+/* The release update cue is separate from offline availability. */
+.lab-header-update {
+  position: absolute;
   right: -4px;
   top: -3px;
-  bottom: auto;
   width: 8px;
   height: 8px;
+  border-radius: 50%;
   background: currentColor;
-  outline: 2px solid Canvas;
+  outline: 2px solid var(--panel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lab-header-badge[data-badge="busy"] > svg { animation: runner-activity 1s linear infinite; }
+  @keyframes runner-activity { to { transform: rotate(1turn); } }
 }
 .header-theme-settings {
   display: flex;
@@ -325,29 +340,6 @@ header button.lab-header-runner[aria-expanded="true"] {
 header button.lab-header-runner > .lab-runner-label {
   font: inherit;
   white-space: nowrap;
-}
-.lab-runner-icon .lab-header-badge {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  right: -5px;
-  bottom: -3px;
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--panel);
-  background: #52616b;
-  color: #fff;
-}
-.lab-runner-icon .lab-header-badge > svg { width: 11px; height: 11px; }
-.lab-runner-icon .lab-header-badge[data-badge="ready"] { background: #176b5b; }
-.lab-runner-icon .lab-header-badge[data-badge="busy"] { background: #175cd3; }
-.lab-runner-icon .lab-header-badge[data-badge="unavailable"] { background: #b42318; }
-@media (prefers-reduced-motion: no-preference) {
-  .lab-runner-icon .lab-header-badge[data-badge="busy"] > svg { animation: runner-activity 1s linear infinite; }
-  @keyframes runner-activity { to { transform: rotate(1turn); } }
-}
-@media (forced-colors: active) {
-  .lab-runner-icon .lab-header-badge { background: Canvas; color: ButtonText; }
 }
 .runner-status-announcement {
   position: absolute;

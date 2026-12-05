@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from threading import Event, Thread
 from tempfile import TemporaryDirectory
 import time
@@ -124,11 +125,152 @@ def built(temp, name):
     subprocess.run(['node','scripts/build.mjs'],cwd=source,check=True,stdout=subprocess.DEVNULL)
     return source / 'dist'
 
+def check_compact_status(browser, url, releases, course_quota):
+    """Real worker lifecycle, staged-copy identity and stable header targets."""
+    evidence=RESULTS/'compact-status';evidence.mkdir(exist_ok=True)
+    def open_page(context):
+        page=context.new_page();page.goto(url+'v2/first-kernel.html',wait_until='load')
+        session=context.new_cdp_session(page)
+        session.send('Storage.overrideQuotaForOrigin',{'origin':urlsplit(url).scheme+'://'+urlsplit(url).netloc,'quotaSize':course_quota})
+        expect(page.locator('#app-status-open')).to_be_enabled()
+        return page
+    def badge(page,state,name=None,label=None):
+        button=page.locator('#app-status-open');mark=button.locator('.lab-header-badge')
+        expect(mark).to_have_attribute('data-badge',state,timeout=DOWNLOAD_TIMEOUT)
+        expect(button).to_have_text('Offline',use_inner_text=True)
+        assert mark.bounding_box()['width']==15 and mark.bounding_box()['height']==15
+        if label:
+            expect(button).to_have_accessible_name('App status and offline access: '+label)
+            expect(page.locator('#offline-announcement')).to_have_text('Offline: '+label)
+        if name:page.screenshot(path=str(evidence/f'{name}.png'))
+        return mark
+    def geometry(page):
+        for width in [320,360,390,768,1440]:
+            page.set_viewport_size({'width':width,'height':900})
+            for theme in ['light','dark']:
+                if page.locator('html').get_attribute('data-theme')!=theme:
+                    page.locator('[data-header-action="theme"]').click()
+                expect(page.locator('html')).to_have_attribute('data-theme',theme)
+                # Use the keyboard to make the actual outline visible, then
+                # measure label/icon containment and distance to the wordmark.
+                page.locator('.topbar .brand').focus();page.keyboard.press('Tab')
+                for _ in range(10):
+                    if page.locator('#app-status-open').evaluate('e=>document.activeElement===e'):break
+                    page.keyboard.press('Tab')
+                assert page.locator('#app-status-open').evaluate('e=>e.matches(":focus-visible")')
+                measurements=page.evaluate("""()=>{
+                    const r=e=>e.getBoundingClientRect(),brand=document.querySelector('.v2-brand-copy span');
+                    const range=document.createRange();range.selectNodeContents(brand);
+                    const text=range.getBoundingClientRect(),offline=document.querySelector('#app-status-open'),button=r(offline);
+                    const focus=parseFloat(getComputedStyle(offline).outlineWidth)+parseFloat(getComputedStyle(offline).outlineOffset);
+                    const sameRow=text.bottom>button.top&&text.top<button.bottom;
+                    const tools=[...document.querySelectorAll('header button:is(.lab-header-control,.lab-header-runner)')];
+                    return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth,
+                        focusClear:!sameRow||text.right<=button.left-focus+.5,
+                        contained:tools.every(e=>{const outer=r(e);return outer.width>=48&&outer.height>=48&&[...e.querySelectorAll(':scope > .lab-header-visual,:scope > .lab-runner-label,:scope > .lab-header-label')].every(n=>{const i=r(n);return i.left>=outer.left-.5&&i.right<=outer.right+.5&&i.top>=outer.top-.5&&i.bottom<=outer.bottom+.5})})};
+                    }""")
+                assert measurements['scrollWidth']<=width and measurements['focusClear'] and measurements['contained'],measurements
+                page.locator('header.topbar').screenshot(path=str(evidence/f'layout-{width}-{theme}.png'))
+        page.set_viewport_size({'width':390,'height':900})
+    CourseHandler.revision='one'
+    context=foreground(browser.new_context(viewport={'width':390,'height':900},has_touch=True,reduced_motion='reduce'))
+    try:
+        page=open_page(context);badge(page,'neutral','not-saved','Not downloaded for offline use')
+        geometry(page)
+        # Touch activates the same native Offline button.
+        page.locator('#app-status-open').tap();expect(page.locator('#app-status-dialog')).to_be_visible()
+        expect(page.locator('#download-update')).to_be_enabled(timeout=30000)
+        CourseHandler.slow=True
+        CourseHandler.fail='examples/first-kernel.cu'
+        page.locator('#download-update').click()
+        mark=badge(page,'busy','real-download','Download in progress')
+        assert mark.locator('svg').evaluate('el=>getComputedStyle(el).animationName')=='none'
+        CourseHandler.slow=False
+        expect(page.locator('#app-status-error')).to_contain_text('Download paused',timeout=DOWNLOAD_TIMEOUT)
+        badge(page,'paused','real-503-pause','Download paused')
+        page.locator('#cancel-download').click()
+        badge(page,'neutral','cancelled','Not downloaded for offline use')
+        expect(page.locator('#app-status-error')).to_be_empty()
+        expect(page.locator('#download-progress')).to_be_hidden()
+        expect(page.locator('#download-update')).to_be_visible()
+        CourseHandler.fail=None
+        CourseHandler.corrupt='examples/first-kernel.cu'
+        page.locator('#download-update').click()
+        expect(page.locator('#app-status-error')).to_contain_text('did not match the release',timeout=DOWNLOAD_TIMEOUT)
+        badge(page,'unavailable','terminal-integrity','Offline download failed')
+        CourseHandler.corrupt=None
+        page.locator('#download-update').click();ready(page)
+        badge(page,'ready','verified-current','Current offline copy ready')
+        page.locator('#app-status-close').click()
+        # An actual newer online document must distinguish its older complete
+        # saved copy from the new release. A failed B save cannot revoke A.
+        CourseHandler.revision='two'
+        newer=open_page(context)
+        expect(newer.locator('meta[name="gpu-release"]')).to_have_attribute('content',releases['two']['id'])
+        badge(newer,'ready','older-current','Different version saved offline and ready to use')
+        panel(newer);expect(newer.locator('#download-update')).to_be_enabled(timeout=30000)
+        CourseHandler.fail='examples/first-kernel.cu'
+        newer.locator('#download-update').click()
+        expect(newer.locator('#app-status-error')).to_contain_text('Download paused',timeout=DOWNLOAD_TIMEOUT)
+        badge(newer,'ready','older-during-pause','Different version saved offline and ready to use. Download paused')
+        newer.locator('#cancel-download').click()
+        badge(newer,'ready','older-after-cancel','Different version saved offline and ready to use')
+        expect(newer.locator('#app-status-error')).to_be_empty()
+        CourseHandler.fail=None
+        CourseHandler.corrupt='examples/first-kernel.cu'
+        newer.locator('#download-update').click()
+        expect(newer.locator('#app-status-error')).to_contain_text('did not match the release',timeout=DOWNLOAD_TIMEOUT)
+        badge(newer,'ready','older-after-failure','Different version saved offline and ready to use')
+        CourseHandler.corrupt=None
+        context.set_offline(True);CourseHandler.unreachable=True
+        old=context.new_page();old.goto(url+'v2/first-kernel.html')
+        expect(old.locator('meta[name="gpu-release"]')).to_have_attribute('content',releases['one']['id'])
+        badge(old,'ready','actual-disconnected-older','Current offline copy ready')
+        frame=old.frame_locator('[data-kernel-workbench="hello"]')
+        editor=frame.get_by_role('textbox',name='CUDA source')
+        editor.fill(editor.input_value().replace('42.0f','7.0f'));frame.locator('#run').click()
+        expect(frame.locator('#status')).to_have_text('Ran main() and the kernel in GPGPU-Sim.',timeout=90000)
+        expect(frame.locator('#program-output')).to_contain_text('7.0')
+        badge(old,'ready','actual-disconnected-result','Current offline copy ready')
+    finally:
+        CourseHandler.fail=None;CourseHandler.corrupt=None;CourseHandler.slow=False;CourseHandler.unreachable=False
+        context.close()
+
+    # Fresh A never saved; explicitly stage verified B. Merely publishing C
+    # must retain B's green readiness and its real guarded restart action.
+    CourseHandler.revision='one'
+    context=foreground(browser.new_context(viewport={'width':390,'height':900}))
+    try:
+        page=open_page(context);panel(page)
+        CourseHandler.revision='two';check(page)
+        expect(page.locator('#version-status')).to_have_text('Update available')
+        page.locator('#download-update').click();update_ready(page)
+        badge(page,'ready','staged-b','Update downloaded and checked; restart to use offline')
+        CourseHandler.revision='three';check(page)
+        expect(page.locator('#restart-update')).to_have_text('Restart to use saved update')
+        expect(page.locator('#restart-update')).to_be_visible()
+        expect(page.locator('#download-update')).to_be_visible()
+        expect(page.locator('#offline-status')).to_contain_text(releases['two']['id'][:12])
+        badge(page,'ready','staged-b-newer-c','A different update is downloaded and checked; restart to use it offline')
+        expect(page.locator('.lab-header-update')).to_be_visible()
+        page.locator('#restart-update').click()
+        expect(page.locator('meta[name="gpu-release"]')).to_have_attribute('content',releases['two']['id'],timeout=DOWNLOAD_TIMEOUT)
+        badge(page,'ready','staged-b-restarted','Current offline copy ready')
+    finally:context.close()
+    CourseHandler.revision='one'
+    context=browser.new_context(service_workers='block')
+    try:
+        page=context.new_page();page.goto(url+'v2/first-kernel.html')
+        badge(page,'unavailable','unsupported','Offline downloads unavailable')
+    finally:context.close()
+    print('PASS compact Offline actual neutral/busy/503 pause/cancel/integrity error/retry, prior copy offline execution, verified staged B despite C and exact restart, unsupported, focus geometry/reduced motion/touch',flush=True)
+
+
 with TemporaryDirectory(prefix='gpu-status-releases-') as tmp:
     temp = Path(tmp)
-    CourseHandler.roots = {name: built(temp, name) for name in ['one','two']}
+    CourseHandler.roots = {name: built(temp, name) for name in ['one','two','three']}
     releases = {name: json.loads((root/'release.json').read_text()) for name,root in CourseHandler.roots.items()}
-    assert releases['one']['id'] != releases['two']['id']
+    assert len({release['id'] for release in releases.values()})==3
     # Incognito quota depends on runner free space and can be smaller than two
     # complete recordings/compiler releases. Reserve a deterministic test budget;
     # the explicit one-byte override below still exercises real quota failure.
@@ -140,6 +282,11 @@ with TemporaryDirectory(prefix='gpu-status-releases-') as tmp:
             options = {'headless':True}
             if os.environ.get('CHROMIUM_PATH'): options['executable_path'] = os.environ['CHROMIUM_PATH']
             browser = p.chromium.launch(**options)
+            url=f'http://127.0.0.1:{server.server_port}/cuda-cpp-lab/'
+            check_compact_status(browser,url,releases,course_quota)
+            if '--compact-status-only' in sys.argv:
+                browser.close()
+                sys.exit(0)
             # A V2 Update is also the offline download, including the real compiler.
             CourseHandler.revision='one'
             url=f'http://127.0.0.1:{server.server_port}/cuda-cpp-lab/'

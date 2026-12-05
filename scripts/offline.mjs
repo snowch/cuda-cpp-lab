@@ -34,6 +34,7 @@ const panel = `<dialog id="app-status-dialog" aria-labelledby="app-status-title"
 <div id="remove-confirmation" hidden><p>Remove CUDA C++ Lab’s downloaded files from this browser? Your experiment work, preferences and other apps will be kept.</p><button id="confirm-remove" type="button">Remove downloaded files</button><button id="cancel-remove" type="button">Keep offline copy</button></div></details>
 ${installHelp}
 </dialog>
+<div id="offline-announcement" class="update-announcement" role="status" aria-live="polite"></div>
 <div id="update-announcement" class="update-announcement" role="status"></div>
 <div id="update-toast" class="update-toast" role="group" aria-labelledby="update-toast-message" hidden>
 <p id="update-toast-message">A new version of CUDA C++ Lab is available.</p>

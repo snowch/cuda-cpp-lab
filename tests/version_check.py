@@ -108,7 +108,7 @@ def check_update_notice(browser, base_url):
     page = context.new_page()
     page.goto(base_url + 'v2/first-kernel.html')
     offline = page.locator('#app-status-open')
-    badge = offline.locator('[data-badge="update"]')
+    badge = offline.locator('.lab-header-update')
     toast = page.locator('#update-toast')
     editor = page.frame_locator('[data-kernel-workbench]').get_by_role('textbox', name='CUDA source')
     expect(offline).to_have_text('Offline', use_inner_text=True)

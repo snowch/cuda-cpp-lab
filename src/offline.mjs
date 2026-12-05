@@ -7,12 +7,13 @@ const base = new URL(document.querySelector('meta[name="gpu-base"]').content, lo
 const running = document.querySelector('meta[name="gpu-release"]').content;
 const dialog = $('app-status-dialog');
 const offlineButton = $('app-status-open');
+const offlineAnnouncement = $('offline-announcement');
 const toast = $('update-toast');
 const updateNoticeKey = `gpu-lab:${base.href}:update-notices`;
 let noticeTimer, toastRelease;
 const noticedReleases = new Set();
 let registration, worker, latest, runningRelease, snapshot = {}, checking, lastCheck = 0, checkingAbort, connecting, runningMetadata,retryingCheck=false;
-let downloading = false, cancelling = false, restarting = false, mode, removed = false, refreshGeneration = 0, cacheLifetime = 0;
+let downloading = false, cancelling = false, restarting = false, mode, removed = false, refreshGeneration = 0, cacheLifetime = 0, freshChecks = 0;
 let version = navigator.onLine ? 'Checking for updates' : 'Cannot check for updates';
 const supported = 'serviceWorker' in navigator && isSecureContext && 'caches' in self;
 let unavailable = !supported;
@@ -100,19 +101,24 @@ function render() {
   if(job&&!downloading&&!preparingRestart)showProgress({bytes:job.bytes,total:job.total,stage:job.stage});
   const notice=$('download-behaviour');
   notice.textContent=job?.error?'':requested&&!navigator.onLine?'Waiting for a connection. Completed files are kept.':job?.state==='background'?'Your browser can continue this download in the background.':preparingRestart||job?.state==='verifying'?'All files must pass verification before the download is ready.':'Completed files are kept. Return here to resume if your browser pauses the download.';
-  if(job?.error&&!downloading&&!downloadWork&&$('app-status-error').dataset.source!=='download-start')error(job.error,'download');
+  if(job?.error&&!cancelling&&!downloading&&!downloadWork&&$('app-status-error').dataset.source!=='download-start')error(job.error,'download');
   else if($('app-status-error').dataset.source==='download')error('');
   if($('app-status-error').dataset.source?.startsWith('download')&&$('app-status-error').parentElement!==feedback)feedback.append($('app-status-error'));
   const pending = snapshot.pending && (snapshot.pending !== running || snapshot.active !== running);
   const relevantPending = pending && (!latest || snapshot.pending===latest.id);
   const available = latest && latest.id !== running;
   const ready = relevantPending && snapshot.pendingReady;
+  // The worker has verified every file of the explicitly saved staged release.
+  // A new publication does not revoke that copy or the ability to restart into it.
+  const stagedOfflineReady = Boolean(snapshot.pending && snapshot.pendingSaved && snapshot.pendingReady);
+  const restartReady = Boolean(ready || stagedOfflineReady);
+  const differentStaged = stagedOfflineReady && !relevantPending;
   const incomplete=available&&snapshot.partial===latest.id;
   const transferring=active||requested||cancelling;
   const downloaded=currentCourseDownloaded();
   const otherCourseDownloaded=snapshot.offlineReady&&!downloaded;
   const hasOfflineCopy=Boolean(snapshot.saved||snapshot.pendingSaved);
-  const repair=hasOfflineCopy&&!downloaded&&!otherCourseDownloaded&&!available&&(!snapshot.active||snapshot.active===running);
+  const repair=hasOfflineCopy&&!downloaded&&!otherCourseDownloaded&&!stagedOfflineReady&&!available&&(!snapshot.active||snapshot.active===running);
   const offlineAction=repair?'Repair offline copy':hasOfflineCopy?'Update offline copy':'Save offline copy';
   const failedCheck=['Cannot check for updates','Couldn’t check for updates'].includes(version);
   const offlineTransfer=transferring&&mode==='offline';
@@ -124,28 +130,66 @@ function render() {
     else if(!otherCourseDownloaded&&(snapshot.saved||snapshot.partial))status=version==='Up to date'?'Up to date. Offline download incomplete.':'Offline download incomplete';
     else if(version==='Up to date')status='Up to date online. Not saved for offline use.';
   }
-  // Keep the existing update/offline status slots for older pinned clients,
-  // but expose one message under Course status in the current interface.
-  $("app-status-open").dataset.offlineState = transferring ? "busy" : (available || relevantPending || ready) ? "update" : downloaded && !(typeof checkingCopy !== "undefined" && checkingCopy) ? "saved" : "none";
+  // A successful metadata check says nothing about offline availability.
+  // Show actual active verification, then the verified current/other/staged
+  // copy, then a requested paused transfer or genuine terminal failure.
+  const checkingCopy = freshChecks > 0 && hasOfflineCopy && !transferring;
+  if(checkingCopy)status='Checking saved copy';
+  if(unavailable&&hasOfflineCopy&&!transferring&&!checkingCopy)status='Couldn’t verify the offline copy';
+  const verifiedOffline = downloaded || otherCourseDownloaded || stagedOfflineReady;
+  const transferFailure = Boolean((job?.error && !job.wanted) ||
+    ($('app-status-error').dataset.source === 'download-start' && $('app-status-error').textContent));
+  const readyCopyAvailability = downloaded ? 'Current offline copy ready'
+    : otherCourseDownloaded ? 'Different version saved offline and ready to use' : '';
+  const stagedAvailability = differentStaged
+    ? 'A different update is downloaded and checked; restart to use it offline'
+    : 'Update downloaded and checked; restart to use offline';
+  const verifiedAvailability = [readyCopyAvailability, stagedOfflineReady ? stagedAvailability : ''].filter(Boolean).join('. ');
+  const offlineBadge = active || checkingCopy || cancelling || restarting ? 'busy'
+    : unavailable ? 'unavailable'
+    : verifiedOffline ? 'ready'
+    : requested ? 'paused'
+    : repair || transferFailure ? 'unavailable' : 'neutral';
+  const offlineAvailability = checkingCopy ? 'Checking saved files'
+    : restarting ? 'Restarting course'
+    : active || cancelling ? 'Download in progress'
+    : unavailable ? 'Offline downloads unavailable'
+    : verifiedOffline ? verifiedAvailability + (requested ? '. Download paused' : '')
+    : requested ? 'Download paused'
+    : repair ? 'Offline copy needs repair'
+    : transferFailure ? 'Offline download failed' : 'Not downloaded for offline use';
+  offlineButton.dataset.offlineState=offlineBadge;
+  offlineButton.dataset.offlineBadge=offlineBadge;
+  offlineButton.dataset.offlineAvailability=offlineAvailability;
+  offlineButton.dataset.updateAvailable=String(Boolean(available||relevantPending||restartReady));
+  const announcement='Offline: '+offlineAvailability;
+  if(offlineAnnouncement.textContent!==announcement)offlineAnnouncement.textContent=announcement;
   $('version-status').textContent=status;
-  $('course-ready-icon').toggleAttribute('hidden',transferring||Boolean(ready)||Boolean(available)||!downloaded||version!=='Up to date');
-  $('offline-status').textContent=offlineTransfer?status:unavailable?'Offline downloads are unavailable':downloaded?'Downloaded and ready to use offline.':otherCourseDownloaded?'A different version is saved and ready to use offline.':ready?'Downloaded update is ready after restarting.':snapshot.saved||snapshot.partial?'Offline download incomplete':'Not downloaded for offline use';
-  $('offline-status').dataset.state=downloaded||otherCourseDownloaded?'ready':'unavailable';
-  $('update-section').hidden=offlineTransfer;
-  // A failed online check says nothing about offline availability. Keep that
-  // fact visible when it is not already stated in the primary status.
-  const primaryStatesOffline=downloaded||ready||(!otherCourseDownloaded&&(snapshot.saved||snapshot.partial));
-  const savedCopyAlongsideUpdate=available&&!transferring&&!ready&&(downloaded||otherCourseDownloaded);
-  $('offline-section').hidden=!offlineTransfer&&!savedCopyAlongsideUpdate&&!(failedCheck&&!transferring&&!primaryStatesOffline);
+  $('course-ready-icon').toggleAttribute('hidden',checkingCopy||transferring||Boolean(restartReady)||Boolean(available)||!downloaded||version!=='Up to date');
+  $('offline-status').textContent=checkingCopy?'Checking saved files'
+    :unavailable?'Offline downloads are unavailable'
+    :offlineTransfer&&!verifiedOffline?status
+    :downloaded?'Downloaded and ready to use offline.'
+    :otherCourseDownloaded?'A different version is saved and ready to use offline.'
+    :differentStaged?`A different downloaded update (build ${snapshot.pending.slice(0,12)}) is ready after restarting.`
+    :stagedOfflineReady||ready?'Downloaded update is ready after restarting.'
+    :snapshot.saved||snapshot.partial?'Offline download incomplete':'Not downloaded for offline use';
+  $('offline-status').dataset.state=verifiedOffline?'ready':'unavailable';
+  $('update-section').hidden=offlineTransfer&&!verifiedOffline;
+  const primaryStatesOffline=downloaded||restartReady||(!otherCourseDownloaded&&(snapshot.saved||snapshot.partial));
+  const savedCopyAlongsideUpdate=(available||requested)&&!active&&!ready&&verifiedOffline;
+  $('offline-section').hidden=!checkingCopy&&!offlineTransfer&&!savedCopyAlongsideUpdate&&!(failedCheck&&!transferring&&!primaryStatesOffline);
   $('app-status-summary').textContent=ready?'Update ready':transferring?status:available||relevantPending?'Update available':version==='Up to date'?'Up to date online':downloaded?'Downloaded':'Check version';
   $('app-status-details').hidden=transferring;
   $('install-help').hidden=transferring;
   $('download-update').hidden=locked||!supported||failedCheck||(!available&&(downloaded||ready))||Boolean(available&&ready&&snapshot.pending===latest.id);
   $('download-update').disabled=locked||Boolean(checking)||!(available?latest:runningRelease);
   $('download-update').textContent=offlineAction;
-  $('download-update').classList.toggle('primary',!ready);
-  $('restart-update').hidden=!ready;$('later-update').hidden=!ready;
-  $('restart-note').hidden=!ready;
+  $('download-update').classList.toggle('primary',!restartReady||differentStaged);
+  $('restart-update').classList.toggle('primary',!differentStaged);
+  $('restart-update').textContent=differentStaged?'Restart to use saved update':'Restart to update';
+  $('restart-update').hidden=!restartReady;$('later-update').hidden=!restartReady;
+  $('restart-note').hidden=!restartReady;
   $('restart-update').disabled=restarting||locked||Boolean(checking);
   $('check-update').disabled=Boolean(checking);
   $('check-update').hidden=transferring;
@@ -191,6 +235,7 @@ function rpc(type, data = {}, progress) {
 async function refresh() {
   if (!worker || removed) return;
   const generation = ++refreshGeneration;
+  freshChecks++;render();
   try {
     let result = await rpc('STATUS');
     if(!result.downloadVersion)result={...result,...await legacyInfo(result)};
@@ -203,7 +248,7 @@ async function refresh() {
   } catch (failure) {
     if (generation !== refreshGeneration) return;
     unavailable = true; error(failure.message); render();
-  }
+  } finally {freshChecks--;render();}
 }
 function completedUpdateNeedsRestart(state) {
   // Older installed workers can select a completed update before this pinned
@@ -276,6 +321,7 @@ function connect() {
   if (!supported) { render(); return; }
   try {
     registration = await navigator.serviceWorker.register(new URL('sw.js', base), { scope: base.href, updateViaCache: 'none' });
+    if(!registration)throw new Error('Offline downloads are unavailable in this browser.');
     // Never activate a waiting worker over an unprepared legacy tab.
     if (registration.active && !registration.active.scriptURL.endsWith('/sw.js')) throw new Error('A previous installation must be closed before App status can connect.');
     worker = registration.active;
@@ -540,6 +586,7 @@ $('download-update').addEventListener('click', () => {
 });
 $('cancel-download').addEventListener('click', async () => {
   downloadCancelled=true;cancelling=true;clearTimeout(resumeTimer);const id=downloading?localDownloadId:snapshot.download?.id;
+  if($('app-status-error').dataset.source?.startsWith('download'))error();
   render();
   try{try{if(snapshot.downloadVersion!==1)await legacyStop(id);}finally{await rpc('CANCEL',{id:downloading?undefined:id});}await refresh();}
   catch(failure){error(failure.message);}
@@ -547,7 +594,7 @@ $('cancel-download').addEventListener('click', async () => {
 });
 $('later-update').addEventListener('click', () => dialog.close());
 $('restart-update').addEventListener('click', async () => {
-  error(); restarting = true; $('restart-update').disabled = true;
+  error(); restarting = true; $('restart-update').disabled = true;render();
   try { await remembering; await rpc('RESTART'); }
   catch (failure) { error(failure.message); }
   finally { restarting = false; $('restart-update').disabled = false; await refresh(); }
